@@ -190,6 +190,10 @@ body{position:fixed;inset:0}
 #bar .y-icon{width:calc(18px * var(--k,1));height:calc(18px * var(--k,1))}
 #st{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-weight:700;pointer-events:none;z-index:2}
 #st:empty{display:none}
+/* 残り秒数。道具と反対の隅に置き、触れても下の紙に描ける */
+#sec{position:absolute;right:calc(24px + env(safe-area-inset-right,0px));top:calc(16px + env(safe-area-inset-top,0px));margin:0;font:var(--text-numeral);font-variant-numeric:tabular-nums;pointer-events:none;z-index:1}
+#sec.far{right:auto;left:calc(24px + env(safe-area-inset-left,0px))}
+#sec.swap{inset:0;display:flex;align-items:center;justify-content:center;font-size:min(22vw,200px);letter-spacing:0}
 /* QRを使わずに開いたときだけ出る入口 */
 #join{position:absolute;inset:0;background:var(--paper);padding:var(--margin);display:flex;flex-direction:column;justify-content:center;gap:40px}
 #join[hidden]{display:none}
@@ -203,6 +207,7 @@ body{position:fixed;inset:0}
 <canvas id="cv" aria-label="紙"></canvas>
 <nav id="bar" class="left" aria-label="道具"></nav>
 <p id="st" role="status"></p>
+<p id="sec" aria-live="off"></p>
 <form id="join" hidden>
   <label>合言葉<input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
   <div class="seats" role="group" aria-label="席"></div>
@@ -519,10 +524,22 @@ const Draw = (() => {
     c.stroke(); c.restore();
   }
   /* 輝く太陽：エドワード4世の紋章。まっすぐな光と波打つ光が交互に並ぶ。描くほど光が伸びる */
-  function sun(c, x, y, r, e) {
+  /* 交代の時計のときは、同じ太陽の中心を秒数に替え、16本の光を残り時間として消していく */
+  function sun(c, x, y, r, e, clock) {
+    if (clock) {
+      c.font = `700 ${r * [.96, .96, .84, .62][Math.min(3, clock.text.length)]}px SanmenDigits, serif`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+      const m = c.measureText(clock.text); c.globalAlpha = 1;
+      c.fillText(clock.text, x + (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2, y + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+      return rays(c, x, y, r, r * .62, i => clock.rays[i]);
+    }
+    c.globalAlpha = .34 + .66 * e;
     c.beginPath(); c.arc(x, y, r * .31, 0, 7); c.fill();
-    const L = r * (.7 + .3 * e), r0 = r * .38, n = 16;
+    rays(c, x, y, r * (.7 + .3 * e), r * .38, null, r);
+  }
+  function rays(c, x, y, L, r0, lit, r = L) {
+    const n = 16;
     for (let i = 0; i < n; i++) {
+      if (lit) c.globalAlpha = .16 + .84 * lit(i);
       const a = i / n * Math.PI * 2 - Math.PI / 2, wavy = i % 2, b = r * .075, P = [];
       c.save(); c.translate(x, y); c.rotate(a); c.beginPath();
       const end = wavy ? L * .94 : L;
@@ -539,10 +556,10 @@ const Draw = (() => {
   class Scene {
     constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); this.E = canvas(); this.lit = canvas(); this.orn = canvas(); this.line = canvas(); this.mask = canvas(); this.key = ''; }
     /* items: [{book, rect, T}]  suns: [{x, y, r, e}]。iPadでは窓を描かず、線と光だけにする（frame: false） */
-    draw(W, H, items, suns, glow, frame = true, now = performance.now()) {
+    draw(W, H, items, suns, { glow, frame = true, flash = 0 }, now = performance.now()) {
       W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
       const rects = [...new Map(items.map(i => [i.rect.join(), i.rect])).values()];
-      const shape = [W, H, ...rects.map(r => r.map(v => v.toFixed(1)))].join(), key = shape + glow + suns.map(s => s.e.toFixed(3));
+      const shape = [W, H, ...rects.map(r => r.map(v => v.toFixed(1)))].join(), key = shape + [glow, flash.toFixed(2)] + suns.map(s => s.clock ? s.clock.text + s.clock.rays : s.e.toFixed(3));
       let dirty = key !== this.key; this.key = key;
       items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(); if (L.sync(it.book, it.rect[2], it.rect[3], it.T, now)) dirty = true; });
       if (!dirty) return;
@@ -557,7 +574,7 @@ const Draw = (() => {
       // 自ら光るもの：線と太陽
       const e = size(this.E, W, H); e.globalCompositeOperation = 'source-over'; e.clearRect(0, 0, W, H);
       items.forEach((it, i) => { const L = this.layers[i], [rx, ry] = it.rect; e.save(); if (frame) e.clip(pane(it.rect)); e.drawImage(L.cv, rx + L.dx, ry + L.dy, L.cv.width * L.r, L.cv.height * L.r); e.restore(); });
-      e.fillStyle = '#fff'; for (const s of suns) { e.globalAlpha = .34 + .66 * s.e; sun(e, s.x, s.y, s.r, s.e); } e.globalAlpha = 1;
+      e.fillStyle = '#fff'; for (const s of suns) sun(e, s.x, s.y, s.r, s.e, s.clock); e.globalAlpha = 1;
       // 滲み
       const M = this.mip; let src = this.E;
       M.forEach((m, i) => {
@@ -575,7 +592,7 @@ const Draw = (() => {
       }
       const x = size(this.cv, W, H);
       x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.fillStyle = '#000000'; x.fillRect(0, 0, W, H);
-      if (frame) { x.globalAlpha = .42; x.drawImage(this.line, 0, 0); x.globalAlpha = .75; x.drawImage(this.lit, 0, 0); }
+      if (frame) { x.globalAlpha = .42; x.drawImage(this.line, 0, 0); x.globalAlpha = .75; x.drawImage(this.lit, 0, 0); if (flash > 0) { x.globalAlpha = flash; x.drawImage(this.orn, 0, 0); } }   // 交代の瞬間は、窓全体がひらめく
       x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
       x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
     }
@@ -638,7 +655,7 @@ function fit() {                                  // 描いたもの全体が見
     if (k < 1) requestAnimationFrame(step); else { glide = 0; save(); }
   })(t0);
 }
-const paint = () => { const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(rect.w * d), h = Math.round(rect.h * d), k = cam.s * d; scene.draw(w, h, [{ book, rect: [0, 0, w, h], T: { k, x: w / 2 - cam.x * k, y: h / 2 - cam.y * k } }], [], cfg.glow, false); };
+const paint = () => { const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(rect.w * d), h = Math.round(rect.h * d), k = cam.s * d; scene.draw(w, h, [{ book, rect: [0, 0, w, h], T: { k, x: w / 2 - cam.x * k, y: h / 2 - cam.y * k } }], [], { glow: cfg.glow, frame: false }); };
 
 const WIDTHS = [['細い', .4], ['ふつう', 1], ['太い', 2.5], ['とても太い', 6]];
 function tools() {
@@ -662,6 +679,23 @@ function tools() {
   if (cfg.show.clear) { const b = btn(g, '全消去（戻せます）', null, clear); b.className = 'word'; b.append('全消去'); }
 }
 function apply(o) { cfg = Draw.cfg(o); tools(); layout(); if (!PREVIEW) store.set('draw:cfg', JSON.stringify(cfg)); }
+
+/* ---- 交代の時計 ----
+   合図はMacから届き、秒は手元で数える。入れ替わりの間は描けない（拡大・移動はできる） */
+let clock = null;
+function setClock(m) {
+  const c = m.nth > 0 ? { nth: m.nth, on: !!m.on, phase: m.phase, left: Draw.num(m.left, 0, 6e5, 0), at: performance.now() } : null;
+  if (c && clock && (c.phase !== clock.phase || c.nth !== clock.nth)) settle();     // 交代の瞬間に、引きかけの線はそこで終える
+  clock = c; tickClock();
+}
+const left = () => clock.on ? Math.max(0, clock.left - (performance.now() - clock.at)) : clock.left;
+const locked = () => !!clock && clock.phase === 'swap' && ready;                   // 通信が切れたときは描けるままにする
+function tickClock() {
+  const e = $('#sec'), swap = locked(), t = !clock || !ready ? '' : swap ? '交代' : String(Math.ceil(left() / 1000));
+  if (e.textContent !== t) e.textContent = t;
+  cv.style.opacity = swap ? .25 : '';
+  e.className = swap ? 'swap' : cfg.pos === 'right' ? 'far' : '';
+}
 
 /* ---- 描く・動かす ----
    ペンか一本指で描き、二本指で拡大・縮小・移動。
@@ -701,7 +735,7 @@ cv.addEventListener('pointerdown', e => {
       if (pend) { clearTimeout(pend.timer); pend = null; }
       for (const [id, s] of [...live]) if (s.touch) { if (performance.now() - s.t0 < 350) { live.delete(id); drop(s); } else finish(id); }
       pinch = [a[0][0], a[1][0]]; glide = 0;
-    } else if (a.length === 1 && !busy && !pen && cfg.finger) {
+    } else if (a.length === 1 && !busy && !pen && cfg.finger && !locked()) {
       // 一本目はわずかに待つ。つまむ動作のたびに、点が投影へ飛ばないようにするため
       pend = { id: e.pointerId, s: begin(e), x: e.clientX, y: e.clientY, timer: setTimeout(commit, 90) };
     }
@@ -712,6 +746,7 @@ cv.addEventListener('pointerdown', e => {
     for (const t of touch.values()) t.dead = true;
     for (const [id, s] of [...live]) if (s.touch) { live.delete(id); drop(s); }  // ペン直前に触れた手のひらの線は消す
   }
+  if (locked()) return;
   const s = begin(e); live.set(e.pointerId, s); Draw.push(book.ops, s);
 });
 cv.addEventListener('pointermove', e => {
@@ -781,6 +816,7 @@ function dial() {
     if (c !== conn || !m) return; heard = Date.now();
     if (m.t === 'cfg') apply(m.cfg);
     else if (m.t === 'c') clear();
+    else if (m.t === 'k') setClock(m);
     else if (m.t === 'out') { stop(); seat = ''; enter('この席は別のiPadが使っています'); }
   });
   const end = () => { if (c === conn) { conn = null; ready = false; dialAt = 0; status(); } };
@@ -835,7 +871,7 @@ addEventListener('pagehide', () => { if (watch) write(); });
 addEventListener('resize', layout);
 
 tools(); layout();
-(function loop() { flush(); paint(); requestAnimationFrame(loop); })();
+(function loop() { flush(); tickClock(); paint(); requestAnimationFrame(loop); })();
 if (PREVIEW) {
   addEventListener('message', e => { if (e.source === parent && e.data && e.data.sanmen) apply(e.data.sanmen); });
   parent.postMessage({ sanmenReady: 1 }, '*');
