@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja" data-theme="light">
+<html lang="ja" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>描く</title>
@@ -170,7 +170,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none
 body{position:fixed;inset:0}
 [data-theme=dark]{--paper:#000000}
 /* 紙：画面に収まる最大の大きさ。縁は細線一本 */
-#cv{position:absolute;outline:1px solid var(--ink);touch-action:none;cursor:crosshair}
+#cv{position:absolute;touch-action:none;cursor:crosshair}
 /* 道具：大きさは --k で一括して変わる（Mac側の「道具の大きさ」） */
 #bar{--hit:calc(44px * var(--k,1));position:absolute;display:flex;gap:calc(20px * var(--k,1));justify-content:center;align-items:center;font-size:calc(13px * var(--k,1))}
 #bar.left,#bar.right{flex-direction:column;top:0;bottom:0;width:calc(76px * var(--k,1))}
@@ -185,7 +185,6 @@ body{position:fixed;inset:0}
 #bar button[aria-pressed=true]::before{content:"";position:absolute;left:calc(-2px * var(--k,1));top:50%;width:6px;height:6px;margin-top:-3px;background:var(--ink)}
 #bar .word[aria-pressed=true]::before{left:-10px}
 #bar.bottom button[aria-pressed=true]::before{left:50%;margin:0 0 0 -3px;top:auto;bottom:calc(-4px * var(--k,1))}
-#bar .sw{width:calc(26px * var(--k,1));height:calc(26px * var(--k,1));border:1px solid var(--ink)}
 #bar .ln{width:calc(26px * var(--k,1));background:var(--ink)}
 #bar .y-icon{width:calc(18px * var(--k,1));height:calc(18px * var(--k,1))}
 #st{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-weight:700;pointer-events:none;z-index:2}
@@ -375,30 +374,22 @@ const Draw = (() => {
   const Q = 1e5;                       // 座標の細かさ。紙の幅を 1 として 10万分の1
   const PREFIX = 'sanmen-draw-';       // 中継サーバー上の名前の頭
   const SEATS = ['A', 'B', 'C'];
-  const HEX = /^#[0-9a-f]{6}$/i;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const num = (v, a, b, d) => Number.isFinite(+v) && v !== null && v !== '' ? clamp(+v, a, b) : d;
 
-  // 'ink' は地の色に応じて黒・白が入れ替わる色。地を変えても線が消えない
-  const color = (c, ground) => c === 'ink' ? (ground === 'black' ? '#ffffff' : '#111111') : c;
-  const paper = ground => ground === 'black' ? '#000000' : '#ffffff';
-
   const DEF = {
-    ground: 'white', aspect: 4 / 3, pos: 'left', size: 30, pen: 50, finger: true,
-    show: { color: true, width: true, eraser: true, undo: true, clear: true },
-    colors: ['ink', '#e4002b', '#0057d9', '#ffc800', '#00925b']
+    aspect: .75, glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
+    show: { width: true, eraser: true, undo: true, clear: true }
   };
   function cfg(o) {
     o = o && typeof o === 'object' ? o : {};
     const show = {};
     for (const k in DEF.show) show[k] = o.show && k in o.show ? !!o.show[k] : DEF.show[k];
-    const cs = (Array.isArray(o.colors) ? o.colors : DEF.colors).filter(c => c === 'ink' || HEX.test(c)).slice(0, 10);
     return {
-      ground: o.ground === 'black' ? 'black' : 'white',
-      aspect: num(o.aspect, .2, 6, DEF.aspect),
+      aspect: num(o.aspect, .2, 6, DEF.aspect), glow: num(o.glow, 0, 100, DEF.glow),
       pos: ['left', 'right', 'bottom', 'none'].includes(o.pos) ? o.pos : DEF.pos,
       size: num(o.size, 0, 100, DEF.size), pen: num(o.pen, 0, 100, DEF.pen),
-      finger: o.finger !== false, show, colors: cs.length ? cs : ['ink']
+      finger: o.finger !== false, show
     };
   }
   // 0〜100 → 紙の幅に対する線の太さ。細い側を細かく選べるよう指数にする
@@ -415,13 +406,13 @@ const Draw = (() => {
   const visible = ops => ops.slice(ops.findLastIndex(o => o.k === 'c') + 1);
 
   /* 一本の線を、前回描いた点の続きから描き足す。戻り値は描き終えた点の数 */
-  function ink(ctx, s, from, W, ground) {
+  function ink(ctx, s, from, W, fat = 1) {
     const p = s.pts, n = p.length / 3, k = W / Q;
     if (from >= n && !(s.done && from === n)) return n;
-    const lw = i => Math.max(.5, s.w * W * (s.f ? .25 + 1.5 * p[i * 3 + 2] / 100 : 1));
+    const lw = i => Math.max(.5, s.w * fat * W * (s.f ? .25 + 1.5 * p[i * 3 + 2] / 100 : 1));
     const X = i => p[i * 3] * k, Y = i => p[i * 3 + 1] * k;
     ctx.globalCompositeOperation = s.e ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = ctx.fillStyle = s.e ? '#000' : color(s.c, ground);
+    ctx.strokeStyle = ctx.fillStyle = '#ffffff';
     ctx.lineCap = ctx.lineJoin = 'round';
     for (let i = from; i < n; i++) {
       ctx.beginPath();
@@ -441,28 +432,126 @@ const Draw = (() => {
     return n;
   }
 
-  /* 一人分の透明な層。増えた点だけを描き足し、取り消しや寸法変更のときだけ全部描き直す */
+  const canvas = (w = 1, h = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const size = (c, w, h) => { if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return c.getContext('2d'); };
+
+  /* 一人分の透明な層。増えた点だけを描き足し、取り消しや寸法変更のときだけ全部描き直す。
+     heat は「いま引いたばかりの線」だけの層。強く光ってから、ゆっくり普段の明るさに落ち着く */
   class Layer {
-    constructor(cv) { this.cv = cv || document.createElement('canvas'); this.ctx = this.cv.getContext('2d'); this.seen = new Map(); this.key = ''; }
-    sync(book, w, h, ground) {
+    constructor() { this.cv = canvas(); this.heat = canvas(); this.seen = new Map(); this.key = ''; this.hot = 0; this.cool = 0; }
+    sync(book, w, h, now) {
       w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-      const key = [w, h, ground, book.rev].join();
-      let changed = false;
+      const key = [w, h, book.rev].join(), x = this.cv.getContext('2d'), q = this.heat.getContext('2d');
+      let changed = false, whole = false;
       if (key !== this.key) {
-        this.key = key; this.seen.clear(); changed = true;
-        if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
-        else { this.ctx.globalCompositeOperation = 'source-over'; this.ctx.clearRect(0, 0, w, h); }
+        this.key = key; this.seen.clear(); changed = whole = true;
+        size(this.cv, w, h); size(this.heat, w + 3 >> 2, h + 3 >> 2);
+        x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
       }
       for (const s of visible(book.ops)) {
         const n = s.pts.length / 3, was = this.seen.get(s) || 0, mark = n + (s.done ? .5 : 0);
         if (was === mark) continue;
-        ink(this.ctx, s, Math.floor(was), w, ground);
+        ink(x, s, Math.floor(was), w);
+        if (!whole && !s.e && n - was < 400) { ink(q, s, Math.floor(was), this.heat.width, 3); this.hot = now; }
         this.seen.set(s, mark); changed = true;
+      }
+      if (this.hot && now - this.cool > 90) {
+        this.cool = now; changed = true; q.globalCompositeOperation = 'destination-out';
+        if (now - this.hot > 3500) { q.clearRect(0, 0, w, h); this.hot = 0; }
+        else { q.fillStyle = 'rgba(0,0,0,.09)'; q.fillRect(0, 0, w, h); }
       }
       return changed;
     }
   }
-  return { Q, PREFIX, SEATS, HEX, clamp, num, color, paper, DEF, cfg, penWidth, push, visible, Layer };
+
+  /* ---- 窓 ----
+     15世紀イングランドの垂直式ゴシックに特有の、低く平たい「四心アーチ」。
+     小さな円弧で立ち上がり、大きな円弧で頂点へ向かう。実際の作図と同じく円弧4つで組む */
+  function arch(w) {
+    const rise = w * .29, r = w * .16, a = 58 * Math.PI / 180, vx = w / 2 - r, vy = rise;
+    const t = (vx * vx + vy * vy - r * r) / (2 * (vx * Math.cos(a) - vy * Math.sin(a) + r)), R = r + t;
+    const cx = r + t * Math.cos(a), cy = -t * Math.sin(a), a1 = Math.atan2(vy - cy, w / 2 - cx), a0 = Math.PI - a, p = [];
+    for (let i = 0; i <= 24; i++) { const b = Math.PI - a * i / 24; p.push([r + r * Math.cos(b), r * Math.sin(b)]); }
+    for (let i = 1; i <= 40; i++) { const b = a0 + (a1 - a0) * i / 40; p.push([cx + R * Math.cos(b), cy + R * Math.sin(b)]); }
+    return { rise, p: p.concat(p.slice(0, -1).reverse().map(([x, y]) => [w - x, y])) };
+  }
+  function pane([x, y, w, h]) {                    // 窓ひとつの輪郭。紙そのものの形でもある
+    const A = arch(w), o = new Path2D();
+    o.moveTo(x, y + h);
+    for (const [px, py] of A.p) o.lineTo(x + px, y + A.rise - py);
+    o.lineTo(x + w, y + h); o.closePath();
+    return o;
+  }
+  function lattice(c, r, lw) {                     // 菱形の鉛線。ふだんは見えず、光が届いたところだけ現れる
+    const [x, y, w, h] = r, dx = w / 7, dy = dx * 1.4;
+    c.save(); c.clip(pane(r)); c.lineWidth = lw; c.beginPath();
+    for (let i = -Math.ceil(h / dy) - 1; i <= 8; i++) { c.moveTo(x + i * dx, y + h); c.lineTo(x + i * dx + h / dy * dx, y); }
+    for (let i = -1; i <= 8 + Math.ceil(h / dy); i++) { c.moveTo(x + i * dx, y + h); c.lineTo(x + i * dx - h / dy * dx, y); }
+    c.stroke(); c.restore();
+  }
+  /* 輝く太陽：エドワード4世の紋章。まっすぐな光と波打つ光が交互に並ぶ。描くほど光が伸びる */
+  function sun(c, x, y, r, e) {
+    c.beginPath(); c.arc(x, y, r * .31, 0, 7); c.fill();
+    const L = r * (.7 + .3 * e), r0 = r * .38, n = 16;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 - Math.PI / 2, wavy = i % 2, b = r * .075, P = [];
+      c.save(); c.translate(x, y); c.rotate(a); c.beginPath();
+      const end = wavy ? L * .94 : L;
+      for (let k = 0; k <= 16; k++) { const t = k / 16; P.push([r0 + (end - r0) * t, b * (1 - t), wavy ? Math.sin(t * Math.PI * 2.4) * r * .04 * (1 - t * .4) : 0]); }
+      P.forEach(([u, v, s], k) => k ? c.lineTo(u, s - v) : c.moveTo(u, s - v));
+      P.reverse().forEach(([u, v, s]) => c.lineTo(u, s + v));
+      c.closePath(); c.fill(); c.restore();
+    }
+  }
+
+  /* ---- 光 ----
+     半分ずつ縮めた絵を、順に引き伸ばしながら足し合わせて滲みを作る。
+     canvas の blur は iPad の Safari で使えない版があるため、拡大縮小だけで組む */
+  class Scene {
+    constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); this.E = canvas(); this.lit = canvas(); this.orn = canvas(); this.line = canvas(); this.mask = canvas(); this.key = ''; }
+    /* items: [{book, rect}]  suns: [{x, y, r, e}]  glow: 0〜100 */
+    draw(W, H, items, suns, glow, now = performance.now()) {
+      W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
+      const rects = [...new Map(items.map(i => [i.rect.join(), i.rect])).values()];
+      const shape = [W, H, ...rects.map(r => r.map(v => v.toFixed(1)))].join(), key = shape + glow + suns.map(s => s.e.toFixed(3));
+      let dirty = key !== this.key; this.key = key;
+      items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(); if (L.sync(it.book, it.rect[2], it.rect[3], now)) dirty = true; });
+      if (!dirty) return;
+      const lw = Math.max(1, Math.min(rects[0][2] * 3, W) * .0011);
+      if (shape !== this.shape) {
+        this.shape = shape;
+        const l = size(this.line, W, H), o = size(this.orn, W, H);
+        l.clearRect(0, 0, W, H); o.clearRect(0, 0, W, H); l.strokeStyle = o.strokeStyle = '#fff'; l.lineWidth = lw * 1.5;
+        for (const r of rects) { const d = lw * .75; l.stroke(pane([r[0] + d, r[1] + d, r[2] - d * 2, r[3] - d * 2])); o.globalAlpha = .6; lattice(o, r, lw); }
+        o.globalAlpha = 1; o.drawImage(this.line, 0, 0);
+      }
+      // 自ら光るもの：線と太陽
+      const e = size(this.E, W, H); e.globalCompositeOperation = 'source-over'; e.clearRect(0, 0, W, H);
+      items.forEach((it, i) => { e.save(); e.clip(pane(it.rect)); e.drawImage(this.layers[i].cv, it.rect[0], it.rect[1]); e.restore(); });
+      e.fillStyle = '#fff'; for (const s of suns) { e.globalAlpha = .34 + .66 * s.e; sun(e, s.x, s.y, s.r, s.e); } e.globalAlpha = 1;
+      // 滲み
+      const M = this.mip; let src = this.E;
+      M.forEach((m, i) => {
+        const w = Math.max(1, Math.ceil(W / 2 ** (i + 1))), h = Math.max(1, Math.ceil(H / 2 ** (i + 1))), c = size(m, w, h);
+        c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); c.drawImage(src, 0, 0, w, h); src = m;
+        if (i === 1) { c.globalCompositeOperation = 'lighter'; items.forEach((it, j) => { const r = it.rect; if (this.layers[j].hot) c.drawImage(this.layers[j].heat, r[0] / 4, r[1] / 4, r[2] / 4, r[3] / 4); }); }
+      });
+      for (let i = M.length - 2; i >= 0; i--) { const c = M[i].getContext('2d'); c.globalCompositeOperation = 'lighter'; c.drawImage(M[i + 1], 0, 0, M[i].width, M[i].height); }
+      // 光の届く範囲だけ、鉛線と窓枠を浮かび上がらせる
+      const k = size(this.mask, M[2].width, M[2].height); k.globalCompositeOperation = 'source-over'; k.clearRect(0, 0, this.mask.width, this.mask.height);
+      k.globalCompositeOperation = 'lighter'; for (let i = 0; i < 2; i++) k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
+      const t = size(this.lit, W, H); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, W, H); t.drawImage(this.mask, 0, 0, W, H);
+      t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
+
+      const x = size(this.cv, W, H);
+      x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.fillStyle = '#000000'; x.fillRect(0, 0, W, H);
+      x.globalAlpha = .42; x.drawImage(this.line, 0, 0);
+      x.globalAlpha = .75; x.drawImage(this.lit, 0, 0);
+      x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
+      x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
+    }
+  }
+  return { Q, PREFIX, SEATS, clamp, num, DEF, cfg, penWidth, push, visible, Scene };
 })();
 </script>
 <script>
@@ -472,9 +561,9 @@ const $ = s => document.querySelector(s);
 const url = new URLSearchParams(location.search);
 const PREVIEW = url.has('preview');            // Mac側の見本として埋め込まれたとき。通信はしない
 const cv = $('#cv'), bar = $('#bar'), st = $('#st');
-const layer = new Draw.Layer(cv);
+const scene = new Draw.Scene(cv);
 const book = { ops: [], rev: 0 };
-let cfg = Draw.cfg(), tool = { c: 'ink', w: 1, e: false };
+let cfg = Draw.cfg(), tool = { w: 1, e: false };
 let room = (url.get('r') || '').toUpperCase(), seat = (url.get('s') || '').toUpperCase();
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 const bookKey = () => `draw:${room}:${seat}`;
@@ -494,16 +583,15 @@ function layout() {
   const aw = W - m * 2 - side + (side ? m : 0), ah = H - m * 2 - foot + (foot ? m : 0);
   const w = Math.floor(Math.min(aw, ah * cfg.aspect)), h = Math.floor(w / cfg.aspect);
   const x = (cfg.pos === 'left' ? side : m) + (aw - w) / 2, y = m + (ah - h) / 2;
-  Object.assign(cv.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px', background: Draw.paper(cfg.ground) });
+  Object.assign(cv.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
   rect = { w, h };
   paint();
 }
-const paint = () => { const d = Math.min(devicePixelRatio || 1, 2); layer.sync(book, rect.w * d, rect.h * d, cfg.ground); };
+/* 投影と同じ式で描く。手元の紙も同じ窓の形になり、どこまで映るかが描く人に分かる */
+const paint = () => { const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(rect.w * d), h = Math.round(rect.h * d); scene.draw(w, h, [{ book, rect: [0, 0, w, h] }], [], cfg.glow); };
 
 const WIDTHS = [['細い', .4], ['ふつう', 1], ['太い', 2.5], ['とても太い', 6]];
 function tools() {
-  document.documentElement.dataset.theme = cfg.ground === 'black' ? 'dark' : 'light';
-  if (!cfg.colors.includes(tool.c)) tool.c = cfg.colors[0];
   if (!cfg.show.width) tool.w = 1;
   if (!cfg.show.eraser) tool.e = false;
   bar.textContent = '';
@@ -513,10 +601,6 @@ function tools() {
     if (on !== null) b.setAttribute('aria-pressed', on);
     b.onclick = fn; g.appendChild(b); return b;
   };
-  if (cfg.show.color) { const g = group(); cfg.colors.forEach((c, i) => {
-    const b = btn(g, c === 'ink' ? '墨' : '色 ' + (i + 1), !tool.e && tool.c === c, () => { tool.c = c; tool.e = false; tools(); });
-    const s = document.createElement('span'); s.className = 'sw'; s.style.background = Draw.color(c, cfg.ground); b.appendChild(s);
-  }); }
   if (cfg.show.width) { const g = group(); WIDTHS.forEach(([name, v], i) => {
     const b = btn(g, name, tool.w === v, () => { tool.w = v; tools(); });
     const s = document.createElement('span'); s.className = 'ln'; s.style.height = [1, 3, 7, 15][i] + 'px'; b.appendChild(s);
@@ -549,34 +633,33 @@ cv.addEventListener('pointerdown', e => {
   } else if (e.pointerType === 'touch' && (pen || !cfg.finger)) return;
   try { cv.setPointerCapture(e.pointerId); } catch {}
   box = cv.getBoundingClientRect();
-  const s = { k: 's', id: uid(), c: tool.c, e: tool.e, f: e.pointerType === 'pen', pts: [], done: false, sent: 0,
+  const s = { k: 's', id: uid(), e: tool.e, f: e.pointerType === 'pen', pts: [], done: false, sent: 0,
     w: Draw.clamp(Draw.penWidth(cfg.pen) * tool.w * (tool.e ? 3 : 1), .0005, .5) };
   Object.defineProperty(s, 'touch', { value: e.pointerType === 'touch' });
-  add(s, e); live.set(e.pointerId, s); Draw.push(book.ops, s); paint();
+  add(s, e); live.set(e.pointerId, s); Draw.push(book.ops, s);
 });
 cv.addEventListener('pointermove', e => {
   const s = live.get(e.pointerId); if (!s) return;
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const c of list.length ? list : [e]) add(s, c);
-  paint();
 });
-const up = e => { const s = live.get(e.pointerId); if (!s) return; live.delete(e.pointerId); s.done = true; paint(); save(); };
+const up = e => { const s = live.get(e.pointerId); if (!s) return; live.delete(e.pointerId); s.done = true; save(); };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
-function drop(s) { const i = book.ops.indexOf(s); if (i < 0) return; book.ops.splice(i, 1); book.rev++; paint(); if (s.begun) send({ t: 'x', id: s.id }); }
+function drop(s) { const i = book.ops.indexOf(s); if (i < 0) return; book.ops.splice(i, 1); book.rev++; if (s.begun) send({ t: 'x', id: s.id }); }
 function settle() { for (const s of live.values()) s.done = true; live.clear(); flush(); }
-function undo() { settle(); if (!book.ops.length) return; book.ops.pop(); book.rev++; paint(); send({ t: 'u' }); save(); }
-function clear() { settle(); if (!Draw.visible(book.ops).length) return; Draw.push(book.ops, { k: 'c' }); book.rev++; paint(); send({ t: 'c' }); save(); }
+function undo() { settle(); if (!book.ops.length) return; book.ops.pop(); book.rev++; send({ t: 'u' }); save(); }
+function clear() { settle(); if (!Draw.visible(book.ops).length) return; Draw.push(book.ops, { k: 'c' }); book.rev++; send({ t: 'c' }); save(); }
 
 /* 読み込み直しても絵が残るよう、この端末にも控えを置く */
 let saveT = 0;
-const write = () => { clearTimeout(saveT); saveT = 0; if (room && seat && !PREVIEW) store.set(bookKey(), JSON.stringify(book.ops.map(o => o.k === 'c' ? { k: 'c' } : { k: 's', id: o.id, c: o.c, e: o.e, f: o.f, w: o.w, pts: o.pts }))); };
+const write = () => { clearTimeout(saveT); saveT = 0; if (room && seat && !PREVIEW) store.set(bookKey(), JSON.stringify(book.ops.map(o => o.k === 'c' ? { k: 'c' } : { k: 's', id: o.id, e: o.e, f: o.f, w: o.w, pts: o.pts }))); };
 const save = () => { if (!saveT) saveT = setTimeout(write, 1200); };
 function load() { try { book.ops = (JSON.parse(store.get(bookKey())) || []).map(o => o.k === 'c' ? o : { ...o, done: true, sent: 0 }); } catch { book.ops = []; } book.rev++; }
 
 /* ---- 送る ---- */
 let peer = null, conn = null, dialAt = 0, heard = 0, ready = false;
 const send = m => { if (ready && conn && conn.open) conn.send(m); };
-const head = s => { s.begun = true; s.sent = 0; send({ t: 'b', id: s.id, c: s.c, w: s.w, e: s.e ? 1 : 0, f: s.f ? 1 : 0 }); };
+const head = s => { s.begun = true; s.sent = 0; send({ t: 'b', id: s.id, w: s.w, e: s.e ? 1 : 0, f: s.f ? 1 : 0 }); };
 function feed(s) {                                // まだ送っていない点だけを送る
   if (!s.begun) head(s);
   while (s.sent < s.pts.length) { const a = s.pts.slice(s.sent, s.sent + 600); s.sent += a.length; send({ t: 'p', id: s.id, a }); }
@@ -586,6 +669,7 @@ function flush() { if (ready) for (const o of Draw.visible(book.ops)) if (o.k ==
 function sync() {                                 // つながるたびに全部を送り直す。途中で切れても絵が食い違わない
   ready = true; send({ t: 'sync' });
   for (const o of book.ops) if (o.k === 'c') send({ t: 'c' }); else { o.begun = o.ended = false; feed(o); }
+  send({ t: 'ok' });                               // ここから先が、いま描かれている線
 }
 function dial() {
   if (conn) { try { conn.close(); } catch {} }
@@ -649,8 +733,8 @@ addEventListener('visibilitychange', () => { if (document.hidden) { settle(); wr
 addEventListener('pagehide', () => { if (watch) write(); });
 addEventListener('resize', layout);
 
-(function loop() { flush(); requestAnimationFrame(loop); })();
 tools(); layout();
+(function loop() { flush(); paint(); requestAnimationFrame(loop); })();
 if (PREVIEW) {
   addEventListener('message', e => { if (e.source === parent && e.data && e.data.sanmen) apply(e.data.sanmen); });
   parent.postMessage({ sanmenReady: 1 }, '*');

@@ -176,18 +176,13 @@ html,body{height:100%}
 #qrs figcaption{display:flex;justify-content:center;gap:16px}
 #qrs figcaption b{font-weight:700}
 #qrs .on{font-weight:700}
-#sample{position:absolute;left:0;top:0;border:0;outline:1px solid var(--ink);transform-origin:0 0;background:var(--paper)}
+#sample{position:absolute;left:0;top:0;border:0;outline:1px solid var(--ink);transform-origin:0 0;background:#000}
 [hidden]{display:none!important}
 .y-band>.y-body{overflow:auto hidden;padding-bottom:4px}
 .y-body>*{flex:none}
 .y-body[hidden]{display:none}
 .y-choice{width:132px}
 .checks{display:grid;grid-template-columns:auto auto;gap:6px 24px}
-.pal{display:grid;gap:8px}
-.pal .row{display:flex;align-items:center;gap:6px;height:28px}
-.pal input,.pal .inkc{-webkit-appearance:none;appearance:none;width:28px;height:28px;padding:0;border:1px solid var(--ink);background:none;cursor:pointer}
-.pal input::-webkit-color-swatch-wrapper{padding:0}.pal input::-webkit-color-swatch{border:0}
-.pal .inkc{background:var(--ink);cursor:default}
 .big{display:grid}.big output{font:var(--text-numeral);letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .y-side .acts{display:flex;justify-content:space-between;margin-bottom:20px}
 .stack{display:grid;gap:12px}
@@ -227,7 +222,6 @@ html,body{height:100%}
     <div class="y-body" data-step="gui" hidden>
       <div class="y-choice"><label for="pos">道具の位置</label><select id="pos"><option value="left">左<option value="right">右<option value="bottom">下<option value="none">出さない</select></div>
       <div class="checks" id="checks"></div>
-      <div class="pal"><span>色</span><div class="row" id="pal"></div></div>
       <div class="y-gauge" data-g="size"></div>
       <div class="y-gauge" data-g="pen"></div>
     </div>
@@ -238,9 +232,9 @@ html,body{height:100%}
         <div class="y-choice"><label for="order">順番</label><select id="order"><option>A B C<option>A C B<option>B A C<option>B C A<option>C A B<option>C B A</select></div>
       </div>
       <div class="stack">
-        <div class="y-choice"><label for="shape">紙の形</label><select id="shape"><option value="4:3">4 : 3<option value="3:4">3 : 4<option value="1:1">1 : 1<option value="16:9">16 : 9<option value="fit">投影面いっぱい</select></div>
-        <div class="y-choice"><label for="ground">地</label><select id="ground"><option value="white">白<option value="black">黒</select></div>
+        <div class="y-choice"><label for="shape">紙の形</label><select id="shape"><option value="fit">投影面いっぱい<option value="3:4">3 : 4<option value="1:1">1 : 1<option value="4:3">4 : 3</select></div>
       </div>
+      <div class="y-gauge" data-g="glow"></div>
       <div class="y-gauge" data-g="margin"></div>
       <div class="y-gauge" data-g="gap"></div>
     </div>
@@ -2714,30 +2708,22 @@ const Draw = (() => {
   const Q = 1e5;                       // 座標の細かさ。紙の幅を 1 として 10万分の1
   const PREFIX = 'sanmen-draw-';       // 中継サーバー上の名前の頭
   const SEATS = ['A', 'B', 'C'];
-  const HEX = /^#[0-9a-f]{6}$/i;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const num = (v, a, b, d) => Number.isFinite(+v) && v !== null && v !== '' ? clamp(+v, a, b) : d;
 
-  // 'ink' は地の色に応じて黒・白が入れ替わる色。地を変えても線が消えない
-  const color = (c, ground) => c === 'ink' ? (ground === 'black' ? '#ffffff' : '#111111') : c;
-  const paper = ground => ground === 'black' ? '#000000' : '#ffffff';
-
   const DEF = {
-    ground: 'white', aspect: 4 / 3, pos: 'left', size: 30, pen: 50, finger: true,
-    show: { color: true, width: true, eraser: true, undo: true, clear: true },
-    colors: ['ink', '#e4002b', '#0057d9', '#ffc800', '#00925b']
+    aspect: .75, glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
+    show: { width: true, eraser: true, undo: true, clear: true }
   };
   function cfg(o) {
     o = o && typeof o === 'object' ? o : {};
     const show = {};
     for (const k in DEF.show) show[k] = o.show && k in o.show ? !!o.show[k] : DEF.show[k];
-    const cs = (Array.isArray(o.colors) ? o.colors : DEF.colors).filter(c => c === 'ink' || HEX.test(c)).slice(0, 10);
     return {
-      ground: o.ground === 'black' ? 'black' : 'white',
-      aspect: num(o.aspect, .2, 6, DEF.aspect),
+      aspect: num(o.aspect, .2, 6, DEF.aspect), glow: num(o.glow, 0, 100, DEF.glow),
       pos: ['left', 'right', 'bottom', 'none'].includes(o.pos) ? o.pos : DEF.pos,
       size: num(o.size, 0, 100, DEF.size), pen: num(o.pen, 0, 100, DEF.pen),
-      finger: o.finger !== false, show, colors: cs.length ? cs : ['ink']
+      finger: o.finger !== false, show
     };
   }
   // 0〜100 → 紙の幅に対する線の太さ。細い側を細かく選べるよう指数にする
@@ -2754,13 +2740,13 @@ const Draw = (() => {
   const visible = ops => ops.slice(ops.findLastIndex(o => o.k === 'c') + 1);
 
   /* 一本の線を、前回描いた点の続きから描き足す。戻り値は描き終えた点の数 */
-  function ink(ctx, s, from, W, ground) {
+  function ink(ctx, s, from, W, fat = 1) {
     const p = s.pts, n = p.length / 3, k = W / Q;
     if (from >= n && !(s.done && from === n)) return n;
-    const lw = i => Math.max(.5, s.w * W * (s.f ? .25 + 1.5 * p[i * 3 + 2] / 100 : 1));
+    const lw = i => Math.max(.5, s.w * fat * W * (s.f ? .25 + 1.5 * p[i * 3 + 2] / 100 : 1));
     const X = i => p[i * 3] * k, Y = i => p[i * 3 + 1] * k;
     ctx.globalCompositeOperation = s.e ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = ctx.fillStyle = s.e ? '#000' : color(s.c, ground);
+    ctx.strokeStyle = ctx.fillStyle = '#ffffff';
     ctx.lineCap = ctx.lineJoin = 'round';
     for (let i = from; i < n; i++) {
       ctx.beginPath();
@@ -2780,28 +2766,126 @@ const Draw = (() => {
     return n;
   }
 
-  /* 一人分の透明な層。増えた点だけを描き足し、取り消しや寸法変更のときだけ全部描き直す */
+  const canvas = (w = 1, h = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const size = (c, w, h) => { if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return c.getContext('2d'); };
+
+  /* 一人分の透明な層。増えた点だけを描き足し、取り消しや寸法変更のときだけ全部描き直す。
+     heat は「いま引いたばかりの線」だけの層。強く光ってから、ゆっくり普段の明るさに落ち着く */
   class Layer {
-    constructor(cv) { this.cv = cv || document.createElement('canvas'); this.ctx = this.cv.getContext('2d'); this.seen = new Map(); this.key = ''; }
-    sync(book, w, h, ground) {
+    constructor() { this.cv = canvas(); this.heat = canvas(); this.seen = new Map(); this.key = ''; this.hot = 0; this.cool = 0; }
+    sync(book, w, h, now) {
       w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-      const key = [w, h, ground, book.rev].join();
-      let changed = false;
+      const key = [w, h, book.rev].join(), x = this.cv.getContext('2d'), q = this.heat.getContext('2d');
+      let changed = false, whole = false;
       if (key !== this.key) {
-        this.key = key; this.seen.clear(); changed = true;
-        if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; }
-        else { this.ctx.globalCompositeOperation = 'source-over'; this.ctx.clearRect(0, 0, w, h); }
+        this.key = key; this.seen.clear(); changed = whole = true;
+        size(this.cv, w, h); size(this.heat, w + 3 >> 2, h + 3 >> 2);
+        x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
       }
       for (const s of visible(book.ops)) {
         const n = s.pts.length / 3, was = this.seen.get(s) || 0, mark = n + (s.done ? .5 : 0);
         if (was === mark) continue;
-        ink(this.ctx, s, Math.floor(was), w, ground);
+        ink(x, s, Math.floor(was), w);
+        if (!whole && !s.e && n - was < 400) { ink(q, s, Math.floor(was), this.heat.width, 3); this.hot = now; }
         this.seen.set(s, mark); changed = true;
+      }
+      if (this.hot && now - this.cool > 90) {
+        this.cool = now; changed = true; q.globalCompositeOperation = 'destination-out';
+        if (now - this.hot > 3500) { q.clearRect(0, 0, w, h); this.hot = 0; }
+        else { q.fillStyle = 'rgba(0,0,0,.09)'; q.fillRect(0, 0, w, h); }
       }
       return changed;
     }
   }
-  return { Q, PREFIX, SEATS, HEX, clamp, num, color, paper, DEF, cfg, penWidth, push, visible, Layer };
+
+  /* ---- 窓 ----
+     15世紀イングランドの垂直式ゴシックに特有の、低く平たい「四心アーチ」。
+     小さな円弧で立ち上がり、大きな円弧で頂点へ向かう。実際の作図と同じく円弧4つで組む */
+  function arch(w) {
+    const rise = w * .29, r = w * .16, a = 58 * Math.PI / 180, vx = w / 2 - r, vy = rise;
+    const t = (vx * vx + vy * vy - r * r) / (2 * (vx * Math.cos(a) - vy * Math.sin(a) + r)), R = r + t;
+    const cx = r + t * Math.cos(a), cy = -t * Math.sin(a), a1 = Math.atan2(vy - cy, w / 2 - cx), a0 = Math.PI - a, p = [];
+    for (let i = 0; i <= 24; i++) { const b = Math.PI - a * i / 24; p.push([r + r * Math.cos(b), r * Math.sin(b)]); }
+    for (let i = 1; i <= 40; i++) { const b = a0 + (a1 - a0) * i / 40; p.push([cx + R * Math.cos(b), cy + R * Math.sin(b)]); }
+    return { rise, p: p.concat(p.slice(0, -1).reverse().map(([x, y]) => [w - x, y])) };
+  }
+  function pane([x, y, w, h]) {                    // 窓ひとつの輪郭。紙そのものの形でもある
+    const A = arch(w), o = new Path2D();
+    o.moveTo(x, y + h);
+    for (const [px, py] of A.p) o.lineTo(x + px, y + A.rise - py);
+    o.lineTo(x + w, y + h); o.closePath();
+    return o;
+  }
+  function lattice(c, r, lw) {                     // 菱形の鉛線。ふだんは見えず、光が届いたところだけ現れる
+    const [x, y, w, h] = r, dx = w / 7, dy = dx * 1.4;
+    c.save(); c.clip(pane(r)); c.lineWidth = lw; c.beginPath();
+    for (let i = -Math.ceil(h / dy) - 1; i <= 8; i++) { c.moveTo(x + i * dx, y + h); c.lineTo(x + i * dx + h / dy * dx, y); }
+    for (let i = -1; i <= 8 + Math.ceil(h / dy); i++) { c.moveTo(x + i * dx, y + h); c.lineTo(x + i * dx - h / dy * dx, y); }
+    c.stroke(); c.restore();
+  }
+  /* 輝く太陽：エドワード4世の紋章。まっすぐな光と波打つ光が交互に並ぶ。描くほど光が伸びる */
+  function sun(c, x, y, r, e) {
+    c.beginPath(); c.arc(x, y, r * .31, 0, 7); c.fill();
+    const L = r * (.7 + .3 * e), r0 = r * .38, n = 16;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2 - Math.PI / 2, wavy = i % 2, b = r * .075, P = [];
+      c.save(); c.translate(x, y); c.rotate(a); c.beginPath();
+      const end = wavy ? L * .94 : L;
+      for (let k = 0; k <= 16; k++) { const t = k / 16; P.push([r0 + (end - r0) * t, b * (1 - t), wavy ? Math.sin(t * Math.PI * 2.4) * r * .04 * (1 - t * .4) : 0]); }
+      P.forEach(([u, v, s], k) => k ? c.lineTo(u, s - v) : c.moveTo(u, s - v));
+      P.reverse().forEach(([u, v, s]) => c.lineTo(u, s + v));
+      c.closePath(); c.fill(); c.restore();
+    }
+  }
+
+  /* ---- 光 ----
+     半分ずつ縮めた絵を、順に引き伸ばしながら足し合わせて滲みを作る。
+     canvas の blur は iPad の Safari で使えない版があるため、拡大縮小だけで組む */
+  class Scene {
+    constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); this.E = canvas(); this.lit = canvas(); this.orn = canvas(); this.line = canvas(); this.mask = canvas(); this.key = ''; }
+    /* items: [{book, rect}]  suns: [{x, y, r, e}]  glow: 0〜100 */
+    draw(W, H, items, suns, glow, now = performance.now()) {
+      W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
+      const rects = [...new Map(items.map(i => [i.rect.join(), i.rect])).values()];
+      const shape = [W, H, ...rects.map(r => r.map(v => v.toFixed(1)))].join(), key = shape + glow + suns.map(s => s.e.toFixed(3));
+      let dirty = key !== this.key; this.key = key;
+      items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(); if (L.sync(it.book, it.rect[2], it.rect[3], now)) dirty = true; });
+      if (!dirty) return;
+      const lw = Math.max(1, Math.min(rects[0][2] * 3, W) * .0011);
+      if (shape !== this.shape) {
+        this.shape = shape;
+        const l = size(this.line, W, H), o = size(this.orn, W, H);
+        l.clearRect(0, 0, W, H); o.clearRect(0, 0, W, H); l.strokeStyle = o.strokeStyle = '#fff'; l.lineWidth = lw * 1.5;
+        for (const r of rects) { const d = lw * .75; l.stroke(pane([r[0] + d, r[1] + d, r[2] - d * 2, r[3] - d * 2])); o.globalAlpha = .6; lattice(o, r, lw); }
+        o.globalAlpha = 1; o.drawImage(this.line, 0, 0);
+      }
+      // 自ら光るもの：線と太陽
+      const e = size(this.E, W, H); e.globalCompositeOperation = 'source-over'; e.clearRect(0, 0, W, H);
+      items.forEach((it, i) => { e.save(); e.clip(pane(it.rect)); e.drawImage(this.layers[i].cv, it.rect[0], it.rect[1]); e.restore(); });
+      e.fillStyle = '#fff'; for (const s of suns) { e.globalAlpha = .34 + .66 * s.e; sun(e, s.x, s.y, s.r, s.e); } e.globalAlpha = 1;
+      // 滲み
+      const M = this.mip; let src = this.E;
+      M.forEach((m, i) => {
+        const w = Math.max(1, Math.ceil(W / 2 ** (i + 1))), h = Math.max(1, Math.ceil(H / 2 ** (i + 1))), c = size(m, w, h);
+        c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); c.drawImage(src, 0, 0, w, h); src = m;
+        if (i === 1) { c.globalCompositeOperation = 'lighter'; items.forEach((it, j) => { const r = it.rect; if (this.layers[j].hot) c.drawImage(this.layers[j].heat, r[0] / 4, r[1] / 4, r[2] / 4, r[3] / 4); }); }
+      });
+      for (let i = M.length - 2; i >= 0; i--) { const c = M[i].getContext('2d'); c.globalCompositeOperation = 'lighter'; c.drawImage(M[i + 1], 0, 0, M[i].width, M[i].height); }
+      // 光の届く範囲だけ、鉛線と窓枠を浮かび上がらせる
+      const k = size(this.mask, M[2].width, M[2].height); k.globalCompositeOperation = 'source-over'; k.clearRect(0, 0, this.mask.width, this.mask.height);
+      k.globalCompositeOperation = 'lighter'; for (let i = 0; i < 2; i++) k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
+      const t = size(this.lit, W, H); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, W, H); t.drawImage(this.mask, 0, 0, W, H);
+      t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
+
+      const x = size(this.cv, W, H);
+      x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.fillStyle = '#000000'; x.fillRect(0, 0, W, H);
+      x.globalAlpha = .42; x.drawImage(this.line, 0, 0);
+      x.globalAlpha = .75; x.drawImage(this.lit, 0, 0);
+      x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
+      x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
+    }
+  }
+  return { Q, PREFIX, SEATS, clamp, num, DEF, cfg, penWidth, push, visible, Scene };
 })();
 </script>
 <script>
@@ -2816,7 +2900,8 @@ const KEY = 'sanmen:v1';
 const newRoom = () => { const a = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(6)); return [...r].map(v => a[v % a.length]).join(''); };
 let S = {};
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
-S = { room: /^[A-Z0-9]{6}$/.test(S.room) ? S.room : newRoom(), mode: 'side', order: 'A B C', shape: '4:3', ground: 'white', margin: 0, gap: 0, gui: {}, ...S };
+S = { room: /^[A-Z0-9]{6}$/.test(S.room) ? S.room : newRoom(), mode: 'side', order: 'A B C', shape: 'fit', glow: 40, margin: 20, gap: 20, gui: {}, ...S };
+if (S.v !== 2) Object.assign(S, { v: 2, shape: 'fit', glow: 40, margin: 20, gap: 20, gui: {} });   // 窓の画面に合わせて初期値を取り直す
 if (!/^[A-Z0-9]{6}$/.test(S.room)) S.room = newRoom();
 for (const s of SEATS) S.gui[s] = Draw.cfg(S.gui[s]);
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
@@ -2824,30 +2909,22 @@ let step = 'join', target = 'all', outAspect = 16 / 9;
 const targets = () => target === 'all' ? SEATS : [target];
 
 /* ---- 三画面の統合 ---- */
+/* 上に太陽、下に窓。太陽の場所を先に取り、残りを窓に使う */
 function cells(W, H) {
-  const m = S.margin / 100 * .15 * H, g = S.mode === 'side' ? S.gap / 100 * .1 * W : 0, n = S.mode === 'side' ? 3 : 1;
-  const cw = (W - m * 2 - g * 2 * (n === 3)) / n, ch = H - m * 2, a = S.shape === 'fit' ? cw / ch : S.shape.split(':').reduce((x, y) => x / y);
-  const w = Math.min(cw, ch * a), h = w / a;
-  return { a, at: s => { const i = n === 3 ? S.order.split(' ').indexOf(s) : 0; return [m + i * (cw + g) + (cw - w) / 2, m + (ch - h) / 2, w, h]; } };
+  const m = H * (.03 + S.margin / 100 * .12), g = W * (.008 + S.gap / 100 * .08), n = S.mode === 'side' ? 3 : 1, r = H * .075, top = m + r * 2.35;
+  const cw = (W - m * 2 - g * (n - 1)) / n, ch = H - m - top, a = S.shape === 'fit' ? Math.min(cw / ch, 4 / 3) : S.shape.split(':').reduce((x, y) => x / y);
+  const w = Math.min(cw, ch * a), h = w / a, x0 = (W - w * n - g * (n - 1)) / 2, y = top + (ch - h) / 2, ix = s => S.order.split(' ').indexOf(s);
+  return { a, at: s => [x0 + (n === 3 ? ix(s) * (w + g) : 0), y, w, h],
+    sun: s => ({ x: n === 3 ? x0 + ix(s) * (w + g) + w / 2 : W / 2 + (ix(s) - 1) * r * 3.2, y: y - r * 1.35, r, e: seats[s].e }) };
 }
-const seats = Object.fromEntries(SEATS.map(s => [s, { ops: [], rev: 0, ids: new Map(), conn: null, heard: 0, wipe: false }]));
-class View {                                      // 投影窓・手元の確認・保存画像は、それぞれの解像度で描く
-  constructor(cv) { this.cv = cv; this.ctx = cv.getContext('2d'); this.layers = Object.fromEntries(SEATS.map(s => [s, new Draw.Layer()])); this.key = ''; }
-  draw(W, H) {
-    W = Math.max(1, Math.round(W)); H = Math.max(1, Math.round(H));
-    const C = cells(W, H), key = [W, H, S.mode, S.order, S.shape, S.ground, S.margin, S.gap].join();
-    let dirty = key !== this.key; this.key = key;
-    for (const s of SEATS) { const r = C.at(s); if (this.layers[s].sync(seats[s], r[2], r[3], S.ground)) dirty = true; }
-    if (!dirty) return;
-    if (this.cv.width !== W || this.cv.height !== H) { this.cv.width = W; this.cv.height = H; }
-    const x = this.ctx;
-    x.globalCompositeOperation = 'source-over'; x.fillStyle = Draw.paper(S.ground); x.fillRect(0, 0, W, H);
-    // 重ねるときは、インクのように混ぜる（白地は乗算、黒地はスクリーン）
-    x.globalCompositeOperation = S.mode === 'side' ? 'source-over' : S.ground === 'black' ? 'screen' : 'multiply';
-    for (const s of SEATS) { const r = C.at(s); x.drawImage(this.layers[s].cv, Math.round(r[0]), Math.round(r[1])); }
-  }
+const seats = Object.fromEntries(SEATS.map(s => [s, { ops: [], rev: 0, ids: new Map(), conn: null, heard: 0, wipe: false, live: false, e: 0, to: 0 }]));
+const draw = (scene, W, H) => { const C = cells(W, H); scene.draw(W, H, SEATS.map(s => ({ book: seats[s], rect: C.at(s) })), SEATS.map(C.sun), S.glow); };
+let last = 0;
+function shine() {                                // 描いた長さだけ太陽が満ち、手を止めるとゆっくり細る
+  const t = performance.now(), dt = Math.min(.2, (t - last) / 1000); last = t;
+  for (const s of SEATS) { const b = seats[s]; b.to *= Math.exp(-dt / 60); if (b.to < .004) b.to = 0; b.e += (b.to - b.e) * Math.min(1, dt * 3); if (Math.abs(b.e - b.to) < .002) b.e = b.to; }
 }
-const main = new View($('#out'));
+const main = new Draw.Scene($('#out'));
 let win = null, cast = null;
 
 /* ---- 投影窓 ---- */
@@ -2857,30 +2934,31 @@ function openCast() {
   if (!win) { note('窓が開けません。ブラウザの設定でポップアップを許可してください'); return; }
   const d = win.document;
   d.title = '投影'; d.body.textContent = '';
-  d.body.style.cssText = 'margin:0;overflow:hidden;background:' + Draw.paper(S.ground);
+  d.body.style.cssText = 'margin:0;overflow:hidden;background:#000000';
   const c = d.createElement('canvas'); c.style.cssText = 'display:block;width:100vw;height:100vh'; d.body.appendChild(c);
   const p = d.createElement('p'); p.textContent = 'プロジェクターの画面へ移し、クリックで全画面';
   p.style.cssText = 'position:fixed;left:24px;top:16px;margin:0;padding:8px 12px;font:700 13px/1.6 "Helvetica Neue","Hiragino Kaku Gothic ProN",sans-serif;background:#111;color:#fff'; d.body.appendChild(p);
   const full = () => { const on = !!(d.fullscreenElement || d.webkitFullscreenElement); p.hidden = on; p.style.display = on ? 'none' : ''; d.body.style.cursor = on ? 'none' : ''; };
   d.body.onclick = () => { const e = d.documentElement; if (d.fullscreenElement || d.webkitFullscreenElement) return; (e.requestFullscreen || e.webkitRequestFullscreen).call(e); };
   d.addEventListener('fullscreenchange', full); d.addEventListener('webkitfullscreenchange', full);
-  cast = new View(c);
+  cast = new Draw.Scene(c);
   const w = win; (function loop() { if (w.closed || w !== win) return; frame(); w.requestAnimationFrame(loop); })();   // 手元の窓が隠れても投影は止めない
 }
 function frame() {
+  shine();
   if (win && win.closed) { win = cast = null; }
-  if (cast) { const r = win.devicePixelRatio || 1, W = win.innerWidth, H = win.innerHeight; if (W && H) { outAspect = W / H; cast.draw(W * r, H * r); win.document.body.style.background = Draw.paper(S.ground); } }
+  if (cast) { const r = win.devicePixelRatio || 1, W = win.innerWidth, H = win.innerHeight; if (W && H) { outAspect = W / H; draw(cast, W * r, H * r); } }
   const v = $('#view'), W = v.clientWidth, H = v.clientHeight, w = Math.floor(Math.min(W, H * outAspect)), h = Math.floor(w / outAspect), o = $('#out');
   if (step !== 'cast' || !w || !h) { aspects(); return; }
   const css = [w, h, (W - w) / 2, (H - h) / 2].join();
   if (o.dataset.css !== css) { o.dataset.css = css; Object.assign(o.style, { width: w + 'px', height: h + 'px', left: (W - w) / 2 + 'px', top: (H - h) / 2 + 'px' }); }
-  const r = devicePixelRatio || 1; main.draw(w * r, h * r); aspects();
+  const r = devicePixelRatio || 1; draw(main, w * r, h * r); aspects();
 }
 let lastA = 0;                                    // 紙の形が変わったらiPad側の紙も合わせる
 function aspects() { const a = cells(1000 * outAspect, 1000).a; if (Math.abs(a - lastA) > .002) { lastA = a; tell(); } }
 
 /* ---- 受ける ---- */
-const guiOf = s => ({ ...S.gui[s], ground: S.ground, aspect: lastA || 4 / 3 });
+const guiOf = s => ({ ...S.gui[s], glow: S.glow, aspect: lastA || .75 });
 function tell() {
   for (const s of SEATS) { const c = seats[s].conn; if (c && c.open) c.send({ t: 'cfg', cfg: guiOf(s) }); }
   sample();
@@ -2899,11 +2977,14 @@ function recv(c, m) {
   const s = typeof m.id === 'string' ? b.ids.get(m.id) : null;
   switch (m.t) {
     case 'i': c.send({ t: 'i' }); if (b.wipe) { b.wipe = false; c.send({ t: 'c' }); } break;
-    case 'sync': b.ops = []; b.ids.clear(); b.rev++; break;
+    case 'sync': b.ops = []; b.ids.clear(); b.rev++; b.live = false; break;
+    case 'ok': b.live = true; break;
     case 'b': if (typeof m.id === 'string' && !s) {
-      const n = { k: 's', id: m.id.slice(0, 40), c: m.c === 'ink' || Draw.HEX.test(m.c) ? m.c : 'ink', w: Draw.num(m.w, .0005, .5, .005), e: !!m.e, f: !!m.f, pts: [], done: false };
+      const n = { k: 's', id: m.id.slice(0, 40), w: Draw.num(m.w, .0005, .5, .005), e: !!m.e, f: !!m.f, pts: [], done: false };
       b.ids.set(n.id, n); Draw.push(b.ops, n); } break;
-    case 'p': if (s && Array.isArray(m.a) && m.a.length % 3 === 0 && m.a.every(fin)) for (const v of m.a) s.pts.push(v); break;
+    case 'p': if (s && Array.isArray(m.a) && m.a.length % 3 === 0 && m.a.every(fin)) {
+      const p = s.pts; for (let i = 0; i < m.a.length; i += 3) { const n = p.length; if (b.live && n && !s.e) b.to = Math.min(1, b.to + Math.hypot(m.a[i] - p[n - 3], m.a[i + 1] - p[n - 2]) / Draw.Q * .12); p.push(m.a[i], m.a[i + 1], m.a[i + 2]); }
+    } break;
     case 'e': if (s) s.done = true; break;
     case 'x': if (s) { b.ops.splice(b.ops.indexOf(s), 1); b.ids.delete(m.id); b.rev++; } break;
     case 'u': { const o = b.ops.pop(); if (o && o.id) b.ids.delete(o.id); b.rev++; break; }
@@ -2961,42 +3042,32 @@ function sample() {
 }
 addEventListener('resize', sample);
 
-const GAUGE = { size: ['道具の大きさ', 30], pen: ['ペンの太さ', 50], margin: ['外の余白', 0], gap: ['紙の間隔', 0] };
+const GAUGE = { size: ['道具の大きさ', 30], pen: ['ペンの太さ', 50], glow: ['光', 40], margin: ['外の余白', 20], gap: ['紙の間隔', 20] };
 for (const g of $$('[data-g]')) {
   const k = g.dataset.g, [name, def] = GAUGE[k];
   g.innerHTML = `<label for="g-${k}">${name}</label><span class="u"></span><input id="g-${k}" type="number" min="0" max="100" step="1" inputmode="numeric"><input type="range" min="0" max="100" step="1" aria-label="${name}"><span class="ends"><span>0</span><span>100</span></span>`;
   const [n, r] = g.querySelectorAll('input');
   const put = (v, from) => { v = Math.round(Draw.num(v, 0, 100, def)); if (from !== n) n.value = v; if (from !== r) r.value = v;
-    if (k === 'size' || k === 'pen') edit(c => c[k] = v); else { S[k] = v; keep(); } };
+    if (k === 'size' || k === 'pen') edit(c => c[k] = v); else { S[k] = v; keep(); if (k === 'glow') tell(); } };
   n.oninput = () => put(n.value, n); n.onchange = () => put(n.value); r.oninput = () => put(r.value, r);
   g.querySelector('label').ondblclick = () => put(def);
 }
 const setG = (k, v) => { const [n, r] = $(`[data-g=${k}]`).querySelectorAll('input'); if (document.activeElement !== n) n.value = v; r.value = v; };
 
-const CHECKS = [['color', '色'], ['undo', '戻す'], ['width', '太さ'], ['clear', '全消去'], ['eraser', '消しゴム'], ['finger', '指でも描く']];
+const CHECKS = [['width', '太さ'], ['undo', '戻す'], ['eraser', '消しゴム'], ['clear', '全消去'], ['finger', '指でも描く']];
 $('#checks').innerHTML = CHECKS.map(([k, t]) => `<label class="y-check"><input type="checkbox" id="c-${k}" value="${k}">${t}</label>`).join('');
 $('#checks').onchange = e => edit(c => { const k = e.target.value; if (k === 'finger') c.finger = e.target.checked; else c.show[k] = e.target.checked; });
 function edit(fn) { for (const s of targets()) { fn(S.gui[s]); S.gui[s] = Draw.cfg(S.gui[s]); } keep(); tell(); }
-function palette() {
-  const cs = S.gui[targets()[0]].colors, row = $('#pal');
-  row.innerHTML = cs.map((c, i) => c === 'ink' ? '<span class="inkc" title="墨。黒い地では白になります"></span>' : `<input type="color" id="col-${i}" value="${c}" data-i="${i}" aria-label="色 ${i + 1}">`).join('')
-    + `<button type="button" class="y-ib" data-icon="remove" id="pal-del" aria-label="最後の色を減らす" title="最後の色を減らす"${cs.length < 2 ? ' disabled' : ''}></button><button type="button" class="y-ib" data-icon="add" id="pal-add" aria-label="色を増やす" title="色を増やす"${cs.length > 7 ? ' disabled' : ''}></button>`;
-  Yohaku.icons(row);
-  const all = fn => { const n = fn([...cs]); edit(c => c.colors = [...n]); };
-  row.oninput = e => { if (e.target.dataset.i) { const v = e.target.value; all(a => { a[+e.target.dataset.i] = v; cs[+e.target.dataset.i] = v; return a; }); } };
-  $('#pal-del').onclick = () => { all(a => a.slice(0, -1)); palette(); };
-  $('#pal-add').onclick = () => { all(a => [...a, ['#ff6a00', '#7a3cff', '#00a6d6', '#ff5fa2', '#8a5a2b'].find(c => !a.includes(c)) || '#888888']); palette(); };
-}
 function fill() {
   const c = S.gui[targets()[0]];
   $('#pos').value = c.pos; for (const [k] of CHECKS) $('#c-' + k).checked = k === 'finger' ? c.finger : c.show[k];
-  setG('size', c.size); setG('pen', c.pen); palette();
-  for (const k of ['mode', 'order', 'shape', 'ground']) $('#' + k).value = S[k];
-  setG('margin', S.margin); setG('gap', S.gap); gapOn();
+  setG('size', c.size); setG('pen', c.pen);
+  for (const k of ['mode', 'order', 'shape']) $('#' + k).value = S[k];
+  setG('glow', S.glow); setG('margin', S.margin); setG('gap', S.gap); gapOn();
 }
 const gapOn = () => { const off = S.mode !== 'side'; $$('[data-g=gap] input').forEach(i => i.disabled = off); $('[data-g=gap]').style.opacity = off ? .35 : ''; $('#order').disabled = off; $('#order').parentElement.style.opacity = off ? .35 : ''; };
 $('#pos').onchange = e => edit(c => c.pos = e.target.value);
-for (const k of ['mode', 'order', 'shape', 'ground']) $('#' + k).onchange = e => { S[k] = e.target.value; keep(); gapOn(); if (k === 'ground') tell(); };
+for (const k of ['mode', 'order', 'shape']) $('#' + k).onchange = e => { S[k] = e.target.value; keep(); gapOn(); };
 
 function go(v) {
   step = v;
@@ -3013,7 +3084,7 @@ $('#renew').onclick = () => { S.room = newRoom(); keep(); for (const s of SEATS)
 $('#cast').onclick = () => { openCast(); go('cast'); };
 $('#wipe').onclick = () => { for (const s of SEATS) { const b = seats[s]; if (online(s)) b.conn.send({ t: 'c' }); else if (b.ops.length) { b.wipe = true; b.ops = []; b.ids.clear(); b.rev++; } } };
 $('#png').onclick = () => {
-  const c = document.createElement('canvas'); new View(c).draw(3840, 3840 / outAspect);
+  const c = document.createElement('canvas'); draw(new Draw.Scene(c), 3840, 3840 / outAspect);
   c.toBlob(b => { const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(b);
     a.download = `sanmen_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
 };
