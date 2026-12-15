@@ -169,7 +169,7 @@ button:disabled{opacity:.35;cursor:default}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 body{position:fixed;inset:0}
 [data-theme=dark]{--paper:#000000}
-/* 紙：画面に収まる最大の大きさ。縁は細線一本 */
+/* 紙：道具のほかは画面いっぱい。道具との境は細線一本 */
 #cv{position:absolute;touch-action:none;cursor:crosshair}
 /* 道具：大きさは --k で一括して変わる（Mac側の「道具の大きさ」） */
 #bar{--hit:calc(44px * var(--k,1));position:absolute;display:flex;gap:calc(20px * var(--k,1));justify-content:center;align-items:center;font-size:calc(13px * var(--k,1))}
@@ -177,6 +177,7 @@ body{position:fixed;inset:0}
 #bar.left{left:env(safe-area-inset-left,0px)} #bar.right{right:env(safe-area-inset-right,0px)}
 #bar.bottom{left:0;right:0;bottom:env(safe-area-inset-bottom,0px);height:calc(60px * var(--k,1))}
 #bar.none{display:none}
+#bar.left{border-right:1px solid var(--ink)}#bar.right{border-left:1px solid var(--ink)}#bar.bottom{border-top:1px solid var(--ink)}
 #bar .g{display:flex;flex-direction:inherit;align-items:center}
 #bar .g:empty{display:none}
 #bar button{position:relative;font:inherit;color:var(--ink);background:none;border:0;padding:0;min-width:var(--hit);height:var(--hit);display:flex;align-items:center;justify-content:center;white-space:nowrap;touch-action:manipulation}
@@ -371,29 +372,29 @@ window.Yohaku = (function () {
 <script>/* 送信・受信の両サイトで同じものを使う：線の持ち方、描き方、設定の形。
    映像ではなく「線そのもの」を送り、受信側の解像度で描き直すため、描画の式は必ず共通にする。 */
 const Draw = (() => {
-  const Q = 1e5;                       // 座標の細かさ。紙の幅を 1 として 10万分の1
+  const Q = 1e5;                       // 座標の細かさ。紙に端はなく、最初に見えている短い辺がおよそ 1
   const PREFIX = 'sanmen-draw-';       // 中継サーバー上の名前の頭
   const SEATS = ['A', 'B', 'C'];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const num = (v, a, b, d) => Number.isFinite(+v) && v !== null && v !== '' ? clamp(+v, a, b) : d;
 
   const DEF = {
-    aspect: .75, glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
-    show: { width: true, eraser: true, undo: true, clear: true }
+    glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
+    show: { width: true, eraser: true, undo: true, clear: true, fit: true }
   };
   function cfg(o) {
     o = o && typeof o === 'object' ? o : {};
     const show = {};
     for (const k in DEF.show) show[k] = o.show && k in o.show ? !!o.show[k] : DEF.show[k];
     return {
-      aspect: num(o.aspect, .2, 6, DEF.aspect), glow: num(o.glow, 0, 100, DEF.glow),
+      glow: num(o.glow, 0, 100, DEF.glow),
       pos: ['left', 'right', 'bottom', 'none'].includes(o.pos) ? o.pos : DEF.pos,
       size: num(o.size, 0, 100, DEF.size), pen: num(o.pen, 0, 100, DEF.pen),
       finger: o.finger !== false, show
     };
   }
-  // 0〜100 → 紙の幅に対する線の太さ。細い側を細かく選べるよう指数にする
-  const penWidth = v => .0012 * Math.pow(25, v / 100);
+  // 0〜100 → iPadの画面の短い辺に対する線の太さ。細い側を細かく選べるよう指数にする
+  const penWidth = v => .0017 * Math.pow(25, v / 100);
 
   /* 履歴：線 {k:'s'} と全消去 {k:'c'} を一列に並べる。全消去も取り消せる */
   function push(ops, op) {
@@ -405,56 +406,76 @@ const Draw = (() => {
   }
   const visible = ops => ops.slice(ops.findLastIndex(o => o.k === 'c') + 1);
 
-  /* 一本の線を、前回描いた点の続きから描き足す。戻り値は描き終えた点の数 */
-  function ink(ctx, s, from, W, fat = 1) {
-    const p = s.pts, n = p.length / 3, k = W / Q;
-    if (from >= n && !(s.done && from === n)) return n;
-    const lw = i => Math.max(.5, s.w * fat * W * (s.f ? .25 + 1.5 * p[i * 3 + 2] / 100 : 1));
-    const X = i => p[i * 3] * k, Y = i => p[i * 3 + 1] * k;
-    ctx.globalCompositeOperation = s.e ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = ctx.fillStyle = '#ffffff';
-    ctx.lineCap = ctx.lineJoin = 'round';
-    for (let i = from; i < n; i++) {
-      ctx.beginPath();
-      if (i === 0) { ctx.arc(X(0), Y(0), lw(0) / 2, 0, 7); ctx.fill(); continue; }
-      const mx = (X(i - 1) + X(i)) / 2, my = (Y(i - 1) + Y(i)) / 2;
-      ctx.lineWidth = lw(i - 1);
-      if (i === 1) ctx.moveTo(X(0), Y(0));
-      else ctx.moveTo((X(i - 2) + X(i - 1)) / 2, (Y(i - 2) + Y(i - 1)) / 2);
-      ctx.quadraticCurveTo(X(i - 1), Y(i - 1), mx, my);
-      ctx.stroke();
+  /* 線の広がり。画面の外にある線を描かずに済ませるために使う */
+  function box(s) {
+    const b = s.box ||= [Infinity, Infinity, -Infinity, -Infinity, 0], p = s.pts;
+    for (let i = b[4]; i < p.length; i += 3) { if (p[i] < b[0]) b[0] = p[i]; if (p[i] > b[2]) b[2] = p[i]; if (p[i + 1] < b[1]) b[1] = p[i + 1]; if (p[i + 1] > b[3]) b[3] = p[i + 1]; }
+    b[4] = p.length; return b;
+  }
+  /* 一本の線を、前回描いた点の続きから描き足す。
+     T は見え方：画面の位置 = 紙の位置 × k + (x, y)。拡大しても線から描き直すので、ぼやけない */
+  function ink(ctx, s, from, T, fat = 1) {
+    const p = s.pts, k = T.k / Q; let n = p.length / 3, at = null;
+    if (from === 0 && s.done && n > 8) {           // 描き直すときは、1px未満の細かい点を飛ばす
+      at = [0]; let a = p[0], b = p[1]; const d = 1 / k;
+      for (let i = 1; i < n; i++) if (i === n - 1 || Math.abs(p[i * 3] - a) + Math.abs(p[i * 3 + 1] - b) >= d) { at.push(i); a = p[i * 3]; b = p[i * 3 + 1]; }
+      n = at.length;
     }
+    const I = i => (at ? at[i] : i) * 3, X = i => p[I(i)] * k + T.x, Y = i => p[I(i) + 1] * k + T.y;
+    const lw = i => Math.max(.8, s.w * fat * T.k * (s.f ? .25 + 1.5 * p[I(i) + 2] / 100 : 1));
+    ctx.globalCompositeOperation = s.e ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = ctx.fillStyle = '#ffffff'; ctx.lineCap = ctx.lineJoin = 'round';
+    if (from === 0 && n) { ctx.beginPath(); ctx.arc(X(0), Y(0), lw(0) / 2, 0, 7); ctx.fill(); }
+    let cur = 0;                                   // 太さがほぼ同じ区間は、まとめて一筆で描く
+    for (let i = Math.max(1, from); i < n; i++) {
+      const l = lw(i - 1);
+      if (!cur || Math.abs(l - cur) > cur * .06) {
+        if (cur) ctx.stroke();
+        ctx.beginPath(); ctx.lineWidth = cur = l;
+        if (i === 1) ctx.moveTo(X(0), Y(0)); else ctx.moveTo((X(i - 2) + X(i - 1)) / 2, (Y(i - 2) + Y(i - 1)) / 2);
+      }
+      ctx.quadraticCurveTo(X(i - 1), Y(i - 1), (X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
+    }
+    if (cur) ctx.stroke();
     if (s.done && n > 1) {
       ctx.beginPath(); ctx.lineWidth = lw(n - 1);
-      ctx.moveTo((X(n - 2) + X(n - 1)) / 2, (Y(n - 2) + Y(n - 1)) / 2);
-      ctx.lineTo(X(n - 1), Y(n - 1)); ctx.stroke();
+      ctx.moveTo((X(n - 2) + X(n - 1)) / 2, (Y(n - 2) + Y(n - 1)) / 2); ctx.lineTo(X(n - 1), Y(n - 1)); ctx.stroke();
     }
-    return n;
   }
 
   const canvas = (w = 1, h = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const size = (c, w, h) => { if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return c.getContext('2d'); };
 
-  /* 一人分の透明な層。増えた点だけを描き足し、取り消しや寸法変更のときだけ全部描き直す。
+  /* 一人分の透明な層。増えた点だけを描き足し、見え方が変わったときは線から描き直す。
+     描き直しが重くなるほど絵が増えたら、合間は描いてある絵をずらして見せ、動きを止めない。
      heat は「いま引いたばかりの線」だけの層。強く光ってから、ゆっくり普段の明るさに落ち着く */
   class Layer {
-    constructor() { this.cv = canvas(); this.heat = canvas(); this.seen = new Map(); this.key = ''; this.hot = 0; this.cool = 0; }
-    sync(book, w, h, now) {
+    constructor() { this.cv = canvas(); this.heat = canvas(); this.seen = new Map(); this.key = ''; this.hot = 0; this.cool = 0; this.T = { k: 1, x: 0, y: 0 }; this.at = 0; this.cost = 0; this.r = 1; this.dx = this.dy = 0; }
+    sync(book, w, h, T, now) {
       w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
-      const key = [w, h, book.rev].join(), x = this.cv.getContext('2d'), q = this.heat.getContext('2d');
-      let changed = false, whole = false;
-      if (key !== this.key) {
-        this.key = key; this.seen.clear(); changed = whole = true;
+      const key = [w, h, book.rev].join(), x = this.cv.getContext('2d'), q = this.heat.getContext('2d'), list = visible(book.ops), o = this.T;
+      const mark = s => s.pts.length / 3 + (s.done ? .5 : 0), moved = T.k !== o.k || T.x !== o.x || T.y !== o.y;
+      let whole = key !== this.key, changed = moved;
+      if (moved && !whole) whole = now - this.at > this.cost * 3 || list.some(s => this.seen.get(s) !== mark(s));
+      if (whole) {
+        const t0 = performance.now();
+        this.key = key; this.T = { ...T }; this.seen.clear(); changed = true; this.hot = 0;
         size(this.cv, w, h); size(this.heat, w + 3 >> 2, h + 3 >> 2);
-        x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h);
+        x.globalCompositeOperation = q.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h); q.clearRect(0, 0, w, h);
+        const k = T.k / Q;
+        for (const s of list) {
+          const b = box(s), m = s.w * T.k + 2;
+          if (b[2] * k + T.x > -m && b[0] * k + T.x < w + m && b[3] * k + T.y > -m && b[1] * k + T.y < h + m) ink(x, s, 0, T);
+          this.seen.set(s, mark(s));
+        }
+        this.at = now; this.cost = performance.now() - t0;
+      } else if (!moved) for (const s of list) {
+        const was = this.seen.get(s) || 0, m = mark(s); if (was === m) continue;
+        ink(x, s, Math.floor(was), T);
+        if (!s.e && m - was < 400) { ink(q, { ...s, done: false }, Math.floor(was), { k: T.k / 4, x: T.x / 4, y: T.y / 4 }, 3); this.hot = now; }
+        this.seen.set(s, m); changed = true;
       }
-      for (const s of visible(book.ops)) {
-        const n = s.pts.length / 3, was = this.seen.get(s) || 0, mark = n + (s.done ? .5 : 0);
-        if (was === mark) continue;
-        ink(x, s, Math.floor(was), w);
-        if (!whole && !s.e && n - was < 400) { ink(q, s, Math.floor(was), this.heat.width, 3); this.hot = now; }
-        this.seen.set(s, mark); changed = true;
-      }
+      this.r = T.k / this.T.k; this.dx = T.x - this.T.x * this.r; this.dy = T.y - this.T.y * this.r;
       if (this.hot && now - this.cool > 90) {
         this.cool = now; changed = true; q.globalCompositeOperation = 'destination-out';
         if (now - this.hot > 3500) { q.clearRect(0, 0, w, h); this.hot = 0; }
@@ -475,7 +496,15 @@ const Draw = (() => {
     for (let i = 1; i <= 40; i++) { const b = a0 + (a1 - a0) * i / 40; p.push([cx + R * Math.cos(b), cy + R * Math.sin(b)]); }
     return { rise, p: p.concat(p.slice(0, -1).reverse().map(([x, y]) => [w - x, y])) };
   }
-  function pane([x, y, w, h]) {                    // 窓ひとつの輪郭。紙そのものの形でもある
+  /* iPadで見えている範囲（幅÷高さ = q）を、アーチに隠れない最大の大きさで窓の中に置く */
+  function inscribe(w, h, q) {
+    const A = arch(w), top = u => { let i = 0; while (i < A.p.length - 1 && A.p[i + 1][0] < u) i++; return A.rise - A.p[i][1]; }, pad = w * .03;
+    for (let W = w - pad * 2; ; W -= w * .005) {
+      const H = W / q, t = top((w - W) / 2) + pad * .5;
+      if (H <= h - pad - t || W < w * .05) return { w: W, x: w / 2, y: (t + h - pad) / 2 };
+    }
+  }
+  function pane([x, y, w, h]) {                    // 窓ひとつの輪郭
     const A = arch(w), o = new Path2D();
     o.moveTo(x, y + h);
     for (const [px, py] of A.p) o.lineTo(x + px, y + A.rise - py);
@@ -509,16 +538,16 @@ const Draw = (() => {
      canvas の blur は iPad の Safari で使えない版があるため、拡大縮小だけで組む */
   class Scene {
     constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); this.E = canvas(); this.lit = canvas(); this.orn = canvas(); this.line = canvas(); this.mask = canvas(); this.key = ''; }
-    /* items: [{book, rect}]  suns: [{x, y, r, e}]  glow: 0〜100 */
-    draw(W, H, items, suns, glow, now = performance.now()) {
+    /* items: [{book, rect, T}]  suns: [{x, y, r, e}]。iPadでは窓を描かず、線と光だけにする（frame: false） */
+    draw(W, H, items, suns, glow, frame = true, now = performance.now()) {
       W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
       const rects = [...new Map(items.map(i => [i.rect.join(), i.rect])).values()];
       const shape = [W, H, ...rects.map(r => r.map(v => v.toFixed(1)))].join(), key = shape + glow + suns.map(s => s.e.toFixed(3));
       let dirty = key !== this.key; this.key = key;
-      items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(); if (L.sync(it.book, it.rect[2], it.rect[3], now)) dirty = true; });
+      items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(); if (L.sync(it.book, it.rect[2], it.rect[3], it.T, now)) dirty = true; });
       if (!dirty) return;
       const lw = Math.max(1, Math.min(rects[0][2] * 3, W) * .0011);
-      if (shape !== this.shape) {
+      if (frame && shape !== this.shape) {
         this.shape = shape;
         const l = size(this.line, W, H), o = size(this.orn, W, H);
         l.clearRect(0, 0, W, H); o.clearRect(0, 0, W, H); l.strokeStyle = o.strokeStyle = '#fff'; l.lineWidth = lw * 1.5;
@@ -527,7 +556,7 @@ const Draw = (() => {
       }
       // 自ら光るもの：線と太陽
       const e = size(this.E, W, H); e.globalCompositeOperation = 'source-over'; e.clearRect(0, 0, W, H);
-      items.forEach((it, i) => { e.save(); e.clip(pane(it.rect)); e.drawImage(this.layers[i].cv, it.rect[0], it.rect[1]); e.restore(); });
+      items.forEach((it, i) => { const L = this.layers[i], [rx, ry] = it.rect; e.save(); if (frame) e.clip(pane(it.rect)); e.drawImage(L.cv, rx + L.dx, ry + L.dy, L.cv.width * L.r, L.cv.height * L.r); e.restore(); });
       e.fillStyle = '#fff'; for (const s of suns) { e.globalAlpha = .34 + .66 * s.e; sun(e, s.x, s.y, s.r, s.e); } e.globalAlpha = 1;
       // 滲み
       const M = this.mip; let src = this.E;
@@ -538,20 +567,20 @@ const Draw = (() => {
       });
       for (let i = M.length - 2; i >= 0; i--) { const c = M[i].getContext('2d'); c.globalCompositeOperation = 'lighter'; c.drawImage(M[i + 1], 0, 0, M[i].width, M[i].height); }
       // 光の届く範囲だけ、鉛線と窓枠を浮かび上がらせる
-      const k = size(this.mask, M[2].width, M[2].height); k.globalCompositeOperation = 'source-over'; k.clearRect(0, 0, this.mask.width, this.mask.height);
-      k.globalCompositeOperation = 'lighter'; for (let i = 0; i < 2; i++) k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
-      const t = size(this.lit, W, H); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, W, H); t.drawImage(this.mask, 0, 0, W, H);
-      t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
-
+      if (frame) {
+        const k = size(this.mask, M[2].width, M[2].height); k.globalCompositeOperation = 'source-over'; k.clearRect(0, 0, this.mask.width, this.mask.height);
+        k.globalCompositeOperation = 'lighter'; for (let i = 0; i < 2; i++) k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
+        const t = size(this.lit, W, H); t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, W, H); t.drawImage(this.mask, 0, 0, W, H);
+        t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
+      }
       const x = size(this.cv, W, H);
       x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.fillStyle = '#000000'; x.fillRect(0, 0, W, H);
-      x.globalAlpha = .42; x.drawImage(this.line, 0, 0);
-      x.globalAlpha = .75; x.drawImage(this.lit, 0, 0);
+      if (frame) { x.globalAlpha = .42; x.drawImage(this.line, 0, 0); x.globalAlpha = .75; x.drawImage(this.lit, 0, 0); }
       x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
       x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
     }
   }
-  return { Q, PREFIX, SEATS, clamp, num, DEF, cfg, penWidth, push, visible, Scene };
+  return { Q, PREFIX, SEATS, clamp, num, DEF, cfg, penWidth, push, visible, box, inscribe, Scene };
 })();
 </script>
 <script>
@@ -569,7 +598,7 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch { return 
 const bookKey = () => `draw:${room}:${seat}`;
 
 /* ---- 紙と道具の配置 ---- */
-let rect = { w: 1, h: 1 };
+let rect = { x: 0, y: 0, w: 1, h: 1 };
 function layout() {
   let k = .85 + cfg.size / 100 * 1.15;           // 0〜100 → 0.85〜2.0倍
   bar.style.setProperty('--k', k);
@@ -578,17 +607,38 @@ function layout() {
   const gs = [...bar.children].map(g => row ? g.offsetWidth : g.offsetHeight).filter(Boolean);
   const need = gs.reduce((a, b) => a + b, 0) + 20 * k * (gs.length - 1) + 32, room = row ? W : H;
   if (need > room) { k *= room / need; bar.style.setProperty('--k', k); }   // 道具が多いときは、はみ出さない大きさに抑える
-  const m = cfg.pos === 'none' ? 0 : 16;
-  const side = cfg.pos === 'left' || cfg.pos === 'right' ? bar.offsetWidth : 0, foot = cfg.pos === 'bottom' ? bar.offsetHeight : 0;
-  const aw = W - m * 2 - side + (side ? m : 0), ah = H - m * 2 - foot + (foot ? m : 0);
-  const w = Math.floor(Math.min(aw, ah * cfg.aspect)), h = Math.floor(w / cfg.aspect);
-  const x = (cfg.pos === 'left' ? side : m) + (aw - w) / 2, y = m + (ah - h) / 2;
-  Object.assign(cv.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
-  rect = { w, h };
+  const sx = cfg.pos === 'left' || cfg.pos === 'right' ? bar.offsetWidth : 0, sy = row ? bar.offsetHeight : 0;
+  const l = cfg.pos === 'left' ? bar.offsetLeft + sx : 0, r = cfg.pos === 'right' ? bar.offsetLeft : W, b = row ? bar.offsetTop : H;
+  rect = { x: l, y: 0, w: Math.max(50, r - l), h: Math.max(50, b) };
+  if (!cam.s) home();
+  Object.assign(cv.style, { left: rect.x + 'px', top: '0px', width: rect.w + 'px', height: rect.h + 'px' });
   paint();
 }
-/* 投影と同じ式で描く。手元の紙も同じ窓の形になり、どこまで映るかが描く人に分かる */
-const paint = () => { const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(rect.w * d), h = Math.round(rect.h * d); scene.draw(w, h, [{ book, rect: [0, 0, w, h] }], [], cfg.glow); };
+
+/* ---- 見え方（カメラ） ----
+   x, y は画面の中央にある紙の位置、s は紙の 1 が画面で何pxか。紙に端はない */
+const cam = { x: .5, y: .5, s: 0 };
+const ref = () => Math.min(rect.w, rect.h);
+const home = () => Object.assign(cam, { x: .5, y: .5, s: ref() });
+const toPaper = (x, y) => [(x - rect.x - rect.w / 2) / cam.s + cam.x, (y - rect.y - rect.h / 2) / cam.s + cam.y];
+const hold = (p, x, y, s) => { cam.s = Draw.clamp(s, ref() * .05, ref() * 16); cam.x = p[0] - (x - rect.x - rect.w / 2) / cam.s; cam.y = p[1] - (y - rect.y - rect.h / 2) / cam.s; glide = 0; };   // 紙の p を画面の (x, y) に留めたまま倍率を変える
+let glide = 0;
+function fit() {                                  // 描いたもの全体が見える位置へ戻る。広い紙で迷子にならないため
+  settle();
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const s of Draw.visible(book.ops)) if (!s.e) { const c = Draw.box(s); b[0] = Math.min(b[0], c[0]); b[1] = Math.min(b[1], c[1]); b[2] = Math.max(b[2], c[2]); b[3] = Math.max(b[3], c[3]); }
+  const q = Draw.Q, to = b[0] < Infinity ? { x: (b[0] + b[2]) / 2 / q, y: (b[1] + b[3]) / 2 / q, s: Draw.clamp(Math.min(rect.w / ((b[2] - b[0]) / q + .01), rect.h / ((b[3] - b[1]) / q + .01)) * .86, ref() * .05, ref()) } : { x: .5, y: .5, s: ref() };
+  const a = { ...cam }, t0 = performance.now(), me = glide = t0;
+  (function step(now) {
+    if (glide !== me) return;
+    const k = Yohaku.reduce ? 1 : Draw.clamp((now - t0) / 320, 0, 1), e = 1 - (1 - k) ** 3;
+    cam.s = a.s * (to.s / a.s) ** e;
+    const g = Math.abs(to.s / a.s - 1) < .001 ? e : (1 / a.s - 1 / cam.s) / (1 / a.s - 1 / to.s);      // 倍率に合わせて動かし、弧を描かせない
+    cam.x = a.x + (to.x - a.x) * g; cam.y = a.y + (to.y - a.y) * g;
+    if (k < 1) requestAnimationFrame(step); else { glide = 0; save(); }
+  })(t0);
+}
+const paint = () => { const d = Math.min(devicePixelRatio || 1, 2), w = Math.round(rect.w * d), h = Math.round(rect.h * d), k = cam.s * d; scene.draw(w, h, [{ book, rect: [0, 0, w, h], T: { k, x: w / 2 - cam.x * k, y: h / 2 - cam.y * k } }], [], cfg.glow, false); };
 
 const WIDTHS = [['細い', .4], ['ふつう', 1], ['太い', 2.5], ['とても太い', 6]];
 function tools() {
@@ -607,54 +657,100 @@ function tools() {
   }); }
   const g = group();
   if (cfg.show.eraser) { const b = btn(g, '消しゴム', tool.e, () => { tool.e = !tool.e; tools(); }); b.className = 'word'; b.append('消しゴム'); }
+  if (cfg.show.fit) { const b = btn(g, '全体を見る', null, fit); b.className = 'word'; b.append('全体'); }
   if (cfg.show.undo) { const b = btn(g, '戻す', null, undo); b.innerHTML = Yohaku.icon('undo'); }
   if (cfg.show.clear) { const b = btn(g, '全消去（戻せます）', null, clear); b.className = 'word'; b.append('全消去'); }
 }
 function apply(o) { cfg = Draw.cfg(o); tools(); layout(); if (!PREVIEW) store.set('draw:cfg', JSON.stringify(cfg)); }
 
-/* ---- 描く ---- */
+/* ---- 描く・動かす ----
+   ペンか一本指で描き、二本指で拡大・縮小・移動。
+   線の太さは「いまの画面での見た目」で決まる。寄って描けば細部が、引いて描けば大きな線が描ける */
 const live = new Map();                          // pointerId → 描いている途中の線
-let pen = false, box = null;                     // ペンを一度でも使ったら、手のひらや指では描かない
+const touch = new Map();                         // pointerId → 触れている指 {x, y, dead}
+let pen = false, penAt = 0, pend = null, pinch = null;   // ペンを一度でも使ったら、手のひらや指では描かない
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 function add(s, e) {
-  const k = Draw.Q / box.width, x = Math.round((e.clientX - box.left) * k), y = Math.round((e.clientY - box.top) * k);
+  const [u, v] = toPaper(e.clientX, e.clientY), x = Math.round(u * Draw.Q), y = Math.round(v * Draw.Q);
   const p = s.pts, n = p.length;
-  if (n && Math.hypot(p[n - 3] - x, p[n - 2] - y) < .4 * k) return;
+  if (n && Math.hypot(p[n - 3] - x, p[n - 2] - y) * cam.s < .4 * Draw.Q) return;
   let pr = s.f ? Math.round((e.pressure || 0) * 100) : 50;
   if (n && s.f) pr = Math.round(p[n - 1] * .6 + pr * .4);   // 筆圧のがたつきをならす
   p.push(x, y, pr);
 }
+function begin(e) {
+  glide = 0;
+  const s = { k: 's', id: uid(), e: tool.e, f: e.pointerType === 'pen', pts: [], done: false, sent: 0,
+    w: Draw.clamp(Draw.penWidth(cfg.pen) * tool.w * (tool.e ? 3 : 1) * ref() / cam.s, 1e-5, 50) };
+  Object.defineProperties(s, { touch: { value: e.pointerType === 'touch' }, t0: { value: performance.now() } });
+  add(s, e); return s;
+}
+const commit = () => { if (!pend) return; clearTimeout(pend.timer); live.set(pend.id, pend.s); Draw.push(book.ops, pend.s); pend = null; };
+const finish = id => { const s = live.get(id); if (!s) return; live.delete(id); s.done = true; save(); };
+const alive = () => [...touch].filter(([, t]) => !t.dead);
+
 cv.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   e.preventDefault();
-  if (e.pointerType === 'pen') {
-    pen = true;
-    for (const [id, s] of live) if (s.touch) { live.delete(id); drop(s); }     // ペン直前に触れた手のひらの線は消す
-  } else if (e.pointerType === 'touch' && (pen || !cfg.finger)) return;
   try { cv.setPointerCapture(e.pointerId); } catch {}
-  box = cv.getBoundingClientRect();
-  const s = { k: 's', id: uid(), e: tool.e, f: e.pointerType === 'pen', pts: [], done: false, sent: 0,
-    w: Draw.clamp(Draw.penWidth(cfg.pen) * tool.w * (tool.e ? 3 : 1), .0005, .5) };
-  Object.defineProperty(s, 'touch', { value: e.pointerType === 'touch' });
-  add(s, e); live.set(e.pointerId, s); Draw.push(book.ops, s);
+  if (e.pointerType === 'touch') {
+    const busy = [...live.values()].some(s => s.f) || performance.now() - penAt < 300;
+    touch.set(e.pointerId, { x: e.clientX, y: e.clientY, dead: busy });          // ペンで描いている最中に触れた手は数えない
+    const a = alive();
+    if (a.length === 2) {                          // 二本目が触れたら、描くのをやめて動かす
+      if (pend) { clearTimeout(pend.timer); pend = null; }
+      for (const [id, s] of [...live]) if (s.touch) { if (performance.now() - s.t0 < 350) { live.delete(id); drop(s); } else finish(id); }
+      pinch = [a[0][0], a[1][0]]; glide = 0;
+    } else if (a.length === 1 && !busy && !pen && cfg.finger) {
+      // 一本目はわずかに待つ。つまむ動作のたびに、点が投影へ飛ばないようにするため
+      pend = { id: e.pointerId, s: begin(e), x: e.clientX, y: e.clientY, timer: setTimeout(commit, 90) };
+    }
+    return;
+  }
+  if (e.pointerType === 'pen') {
+    pen = true; pinch = null; if (pend) { clearTimeout(pend.timer); pend = null; }
+    for (const t of touch.values()) t.dead = true;
+    for (const [id, s] of [...live]) if (s.touch) { live.delete(id); drop(s); }  // ペン直前に触れた手のひらの線は消す
+  }
+  const s = begin(e); live.set(e.pointerId, s); Draw.push(book.ops, s);
 });
 cv.addEventListener('pointermove', e => {
-  const s = live.get(e.pointerId); if (!s) return;
+  const t = touch.get(e.pointerId);
+  if (t && pinch && pinch.includes(e.pointerId)) {
+    const [a, b] = pinch.map(i => touch.get(i)), mid = () => [(a.x + b.x) / 2, (a.y + b.y) / 2], gap = () => Math.max(20, Math.hypot(a.x - b.x, a.y - b.y));
+    const m = mid(), p = toPaper(...m), d = gap(); t.x = e.clientX; t.y = e.clientY;
+    hold(p, ...mid(), cam.s * gap() / d); return;
+  }
+  if (t) { t.x = e.clientX; t.y = e.clientY; }
+  const s = pend && pend.id === e.pointerId ? pend.s : live.get(e.pointerId); if (!s) return;
   const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const c of list.length ? list : [e]) add(s, c);
+  if (pend && pend.s === s && Math.hypot(e.clientX - pend.x, e.clientY - pend.y) > 10) commit();
 });
-const up = e => { const s = live.get(e.pointerId); if (!s) return; live.delete(e.pointerId); s.done = true; save(); };
+const up = e => {
+  if (e.pointerType === 'pen') penAt = performance.now();
+  touch.delete(e.pointerId);
+  if (pinch && pinch.includes(e.pointerId)) { pinch = null; for (const t of touch.values()) t.dead = true; save(); return; }   // 片方が離れたあと、残った指で線を引かない
+  if (pend && pend.id === e.pointerId) commit();
+  finish(e.pointerId);
+};
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => {                // トラックパッド：二本指で移動、つまむと拡大
+  e.preventDefault(); const p = toPaper(e.clientX, e.clientY);
+  if (e.ctrlKey) hold(p, e.clientX, e.clientY, cam.s * Math.exp(-e.deltaY * .01)); else hold(p, e.clientX - e.deltaX, e.clientY - e.deltaY, cam.s);
+}, { passive: false });
 function drop(s) { const i = book.ops.indexOf(s); if (i < 0) return; book.ops.splice(i, 1); book.rev++; if (s.begun) send({ t: 'x', id: s.id }); }
-function settle() { for (const s of live.values()) s.done = true; live.clear(); flush(); }
+function settle() { commit(); for (const s of live.values()) s.done = true; live.clear(); flush(); }
 function undo() { settle(); if (!book.ops.length) return; book.ops.pop(); book.rev++; send({ t: 'u' }); save(); }
 function clear() { settle(); if (!Draw.visible(book.ops).length) return; Draw.push(book.ops, { k: 'c' }); book.rev++; send({ t: 'c' }); save(); }
 
 /* 読み込み直しても絵が残るよう、この端末にも控えを置く */
 let saveT = 0;
-const write = () => { clearTimeout(saveT); saveT = 0; if (room && seat && !PREVIEW) store.set(bookKey(), JSON.stringify(book.ops.map(o => o.k === 'c' ? { k: 'c' } : { k: 's', id: o.id, e: o.e, f: o.f, w: o.w, pts: o.pts }))); };
+const write = () => { clearTimeout(saveT); saveT = 0; if (room && seat && !PREVIEW) store.set(bookKey(), JSON.stringify(book.ops.map(o => o.k === 'c' ? { k: 'c' } : { k: 's', id: o.id, e: o.e, f: o.f, w: o.w, pts: o.pts }))), room && seat && !PREVIEW && store.set(camKey(), JSON.stringify(cam)); };
+const camKey = () => bookKey() + ':cam';
 const save = () => { if (!saveT) saveT = setTimeout(write, 1200); };
-function load() { try { book.ops = (JSON.parse(store.get(bookKey())) || []).map(o => o.k === 'c' ? o : { ...o, done: true, sent: 0 }); } catch { book.ops = []; } book.rev++; }
+function load() { try { book.ops = (JSON.parse(store.get(bookKey())) || []).map(o => o.k === 'c' ? o : { ...o, done: true, sent: 0 }); } catch { book.ops = []; } book.rev++;
+  try { const c = JSON.parse(store.get(camKey())); if ([c.x, c.y, c.s].every(Number.isFinite) && c.s > 0) Object.assign(cam, c); else throw 0; } catch { home(); } }
 
 /* ---- 送る ---- */
 let peer = null, conn = null, dialAt = 0, heard = 0, ready = false;
@@ -665,9 +761,14 @@ function feed(s) {                                // まだ送っていない点
   while (s.sent < s.pts.length) { const a = s.pts.slice(s.sent, s.sent + 600); s.sent += a.length; send({ t: 'p', id: s.id, a }); }
   if (s.done && !s.ended) { s.ended = true; send({ t: 'e', id: s.id }); }
 }
-function flush() { if (ready) for (const o of Draw.visible(book.ops)) if (o.k === 's' && !o.ended) feed(o); }
+let sentV = '';                                    // いま見えている範囲。動いたときだけ送る
+function look() {
+  const v = { t: 'v', x: +cam.x.toFixed(6), y: +cam.y.toFixed(6), w: +(rect.w / cam.s).toPrecision(7), h: +(rect.h / cam.s).toPrecision(7) }, k = JSON.stringify(v);
+  if (k !== sentV) { sentV = k; send(v); }
+}
+function flush() { if (ready) look(); if (ready) for (const o of Draw.visible(book.ops)) if (o.k === 's' && !o.ended) feed(o); }
 function sync() {                                 // つながるたびに全部を送り直す。途中で切れても絵が食い違わない
-  ready = true; send({ t: 'sync' });
+  ready = true; send({ t: 'sync' }); sentV = ''; look();
   for (const o of book.ops) if (o.k === 'c') send({ t: 'c' }); else { o.begun = o.ended = false; feed(o); }
   send({ t: 'ok' });                               // ここから先が、いま描かれている線
 }
