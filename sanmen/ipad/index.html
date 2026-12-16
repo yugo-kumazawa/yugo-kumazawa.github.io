@@ -583,7 +583,7 @@ const Draw = (() => {
       drop(c, x + Math.cos((i / n - .25) * 2 * Math.PI) * r * .5, y + Math.sin((i / n - .25) * 2 * Math.PI) * r * .5, (i / n - .25) * 2 * Math.PI, r * .5, r * .135);
     }
     c.globalAlpha = 1;
-    if (!clock) { c.globalAlpha = .3 + .7 * e; for (let k = 0; k < 4; k++) drop(c, x + Math.cos(k * Math.PI / 2) * r * .04, y + Math.sin(k * Math.PI / 2) * r * .04, k * Math.PI / 2, r * .36, r * .13); c.globalAlpha = 1; return; }
+    if (!clock) { c.globalAlpha = Math.min(1, .42 + .7 * e); for (let k = 0; k < 4; k++) drop(c, x + Math.cos(k * Math.PI / 2) * r * .04, y + Math.sin(k * Math.PI / 2) * r * .04, k * Math.PI / 2, r * .36, r * .13); c.globalAlpha = 1; return; }
     if (!clock.text) return;
     c.font = `600 ${r * [.94, .94, .78, .56][Math.min(3, clock.text.length)]}px SanmenDigits, serif`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
     const m = c.measureText(clock.text);
@@ -600,6 +600,38 @@ const Draw = (() => {
     c.save(); c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
     for (const [a, b, k, seed] of list) { c.globalAlpha = k; const z = noise(a, b, seed, v => v * v), m = canvas(a * 3, b * 3), q = m.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(z, 0, 0, a * 3, b * 3); c.drawImage(m, x, y, w, h); }
     c.restore();
+  }
+
+  /* 三つの窓が開いた一枚の石壁。積み石の目地、窓を縁取る繰形、窓の間の柱、下を貫く窓台。
+     白の濃さだけを持ち、光が当たって初めて見える。光のないところは #000000 のまま */
+  const opening = (w, d = 0) => { const p = arch(w.x - d, w.y - d * 1.1, w.w + d * 2, w.head + d * 1.1); p.rect(w.x - d, w.y + w.head - 1, w.w + d * 2, w.h - w.head + 1); return p; };
+  function wall(W, H, wins) {
+    const c = canvas(W, H), x = c.getContext('2d'), u = wins[0].w, foot = wins[0].y + wins[0].h, px = Math.max(1, H * .0013);
+    const out = f => { x.globalCompositeOperation = 'destination-out'; f(); x.globalCompositeOperation = 'source-over'; };
+    x.fillStyle = x.strokeStyle = '#fff';
+    // 積み石。石ごとに明るさを変え、目地を抜く
+    const rh = H / 15, bw = rh * 2.1; let z = 91; const rnd = () => (z = z * 16807 % 2147483647) / 2147483647;
+    for (let j = 0; j * rh < H; j++) for (let i = -1; i * bw < W + bw; i++) { x.globalAlpha = .2 + .16 * rnd(); x.fillRect((i + j % 2 * .5) * bw + px, j * rh + px, bw - px * 2, rh - px * 2); }
+    x.globalAlpha = 1; out(() => { x.globalAlpha = .6; grain(x, 0, 0, W, H, [[90, 50, .34, 51], [420, 240, .26, 52]]); x.globalAlpha = 1; });
+    // 柱：窓と窓の間、両端
+    const xs = wins.map(w => w.x + w.w / 2), step = wins.length > 1 ? xs.sort((a, b) => a - b)[1] - xs[0] : u * 1.12, gap = step - u, t = Math.max(6, Math.min(gap * .42, u * .07)), cap = wins[0].y + wins[0].head;
+    for (let i = 0; i <= wins.length; i++) {
+      const m = xs[0] - step / 2 + i * step, bar = (a, y, h) => { const g = x.createLinearGradient(m - a, 0, m + a, 0); g.addColorStop(0, 'rgba(255,255,255,.75)'); g.addColorStop(.22, 'rgba(255,255,255,.35)'); g.addColorStop(.5, 'rgba(255,255,255,.1)'); g.addColorStop(.78, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,.75)'); x.fillStyle = g; x.fillRect(m - a, y, a * 2, h); };
+      out(() => x.fillRect(m - t, cap, t * 2, H)); bar(t * .62, cap, foot - cap);
+      for (const [a, y, h] of [[.95, -.5, .34], [.78, -.12, .22], [1.02, .14, .12]]) { out(() => x.fillRect(m - t * a, cap + t * y, t * a * 2, t * h)); bar(t * a, cap + t * y, t * h); }      // 柱頭
+      for (const [a, y, h] of [[.8, -.7, .3], [1, -.36, .36]]) { out(() => x.fillRect(m - t * a, foot + t * y, t * a * 2, t * h)); bar(t * a, foot + t * y, t * h); }                              // 柱の足元
+    }
+    // 窓を縁取る繰形：奥へ向かって二段に落ちる
+    x.fillStyle = '#fff'; x.lineJoin = 'round';
+    for (const w of wins) {
+      out(() => x.fill(opening(w, u * .034)));
+      for (const [d, k] of [[.034, .75], [.018, .5]]) { x.globalAlpha = k; x.fill(opening(w, u * d)); x.globalAlpha = 1; out(() => x.fill(opening(w, u * d - Math.max(1, u * .0045)))); }
+      out(() => x.fill(opening(w)));
+    }
+    // 窓台：三つの窓の下を一本で通す
+    const sh = Math.min(H - foot, H * .022); out(() => x.fillRect(0, foot, W, H - foot));
+    if (sh > 2) { const g = x.createLinearGradient(0, foot, 0, foot + sh); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(.3, 'rgba(255,255,255,.7)'); g.addColorStop(.34, 'rgba(255,255,255,.22)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, foot, W, sh); }
+    return c;
   }
 
   /* ---- 光 ----
@@ -634,18 +666,18 @@ const Draw = (() => {
     }
   }
 
-  /* Macの投影。窓・時計・三人分の絵・床に落ちる光を一枚にまとめる */
+  /* Macの投影。窓・時計・三人分の絵・それを囲む石壁を一枚にまとめる */
   class Scene {
-    constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); for (const k of ['E', 'lit', 'orn', 'base', 'glass', 'holes', 'mask', 'floor', 'stone', 'veil']) this[k] = canvas(); this.key = ''; }
+    constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); for (const k of ['E', 'lit', 'orn', 'base', 'glass', 'holes', 'mask', 'veil']) this[k] = canvas(); this.key = ''; }
     reset() { this.key = this.shape = ''; for (const l of this.layers) l.reset(); }
-    /* items: [{book, win, T}]  wins: 窓  faces: 窓ごとの時計 {e, clock}  floor: 床の始まる高さ */
-    draw(W, H, items, wins, faces, floor, { glow, flash = 0, word = '', say = 0 }, now = performance.now()) {
+    /* items: [{book, win, T}]  wins: 窓  faces: 窓ごとの時計 {e, clock} */
+    draw(W, H, items, wins, faces, { glow, flash = 0, word = '', say = 0 }, now = performance.now()) {
       W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
-      const shape = [W, H, floor, ...wins.flatMap(w => Object.values(w))].map(v => v.toFixed(1)).join(), key = shape + [glow, flash.toFixed(2), word, say.toFixed(2)] + faces.map(s => s.clock ? s.clock.text + s.clock.rays : s.e.toFixed(2));
+      const shape = [W, H, ...wins.flatMap(w => Object.values(w))].map(v => v.toFixed(1)).join(), key = shape + [glow, flash.toFixed(2), word, say.toFixed(2)] + faces.map(s => s.clock ? s.clock.text + s.clock.rays : s.e.toFixed(2));
       let dirty = key !== this.key; this.key = key;
       items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(), g = it.rect = glassOf(it.win); if (L.sync(it.book, g[2], g[3], it.T, now)) dirty = true; });
       if (!dirty) return false;
-      if (shape !== this.shape) { this.shape = shape; this.build(W, H, wins, floor); }
+      if (shape !== this.shape) { this.shape = shape; this.build(W, H, wins); }
       // 自ら光るもの：絵・透かし彫りの穴・時計
       const e = size(this.E, W, H); e.globalCompositeOperation = 'source-over'; e.globalAlpha = 1; e.clearRect(0, 0, W, H);
       items.forEach((it, i) => { const L = this.layers[i], [rx, ry, rw, rh] = it.rect; e.save(); if (L.r !== 1 || L.dx || L.dy) { e.beginPath(); e.rect(rx, ry, rw, rh); e.clip(); } e.globalAlpha = 1 - .78 * say; e.drawImage(L.cv, rx + L.dx, ry + L.dy, L.cv.width * L.r, L.cv.height * L.r); e.restore(); });
@@ -661,38 +693,31 @@ const Draw = (() => {
       const M = this.mip, m = size(M[0], Math.ceil(W / 2), Math.ceil(H / 2));
       m.globalCompositeOperation = 'copy'; m.drawImage(this.E, 0, 0, M[0].width, M[0].height);
       bloom(M, W, H, c => items.forEach((it, j) => { const r = it.rect; if (this.layers[j].hot) c.drawImage(this.layers[j].heat, r[0] / 4, r[1] / 4, r[2] / 4, r[3] / 4); }));
-      // 光の届く範囲だけ、古いガラスの肌と鉛の桟が浮かび上がる
+      // 光の届く範囲だけ、古いガラスの肌と桟、まわりの石壁が浮かび上がる
       const k = size(this.mask, M[2].width, M[2].height); k.globalCompositeOperation = 'copy'; k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
       k.globalCompositeOperation = 'lighter'; k.drawImage(M[3], 0, 0, this.mask.width, this.mask.height);
+      for (let i = 0; i < 3; i++) k.drawImage(M[5], 0, 0, this.mask.width, this.mask.height);      // 遠くまで薄く届く光。隣の窓の光と柱の上で混ざる
       const t = size(this.lit, W, H); t.globalCompositeOperation = 'copy'; t.drawImage(this.mask, 0, 0, W, H);
       t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
-      // 床：窓の光を上下に返し、斜めに倒して石畳に落とす。小さな絵を伸ばすだけなので軽い
-      const fh = H - floor, fl = size(this.floor, Math.ceil(W / 4), Math.ceil(fh / 4)), s4 = 1 / 4;
-      fl.setTransform(1, 0, 0, 1, 0, 0); fl.globalCompositeOperation = 'source-over'; fl.clearRect(0, 0, this.floor.width, this.floor.height); fl.globalCompositeOperation = 'lighter';
-      for (const w of wins) {
-        const src = M[1], sc = src.width / W, gl = w.h - w.head, near = fh * .4, far = fh * 1.1;
-        const lay = (sy, sh, y0, hh, e0, e1) => {    // 手前ほど広がるので、帯に分けて少しずつ広げながら置く
-          for (let i = 0; i < 10; i++) { const a = i / 10, y = y0 + hh * a, e = e0 + (e1 - e0) * (a + 1 / 20), ww = w.w * e;
-            fl.setTransform(s4, 0, s4 * .5, -s4, 0, 0); fl.drawImage(src, w.x * sc, (sy + sh * (1 - a - 1 / 10)) * sc, w.w * sc, sh / 10 * sc, w.x + w.w / 2 - ww / 2, -(y + hh / 10 + .3), ww, hh / 10 + .6); }
-        };
-        lay(w.y + w.head, gl, 0, near, .94, .98); lay(w.y, w.head, near, far, .98, 1.06);
-      }
-      fl.setTransform(1, 0, 0, 1, 0, 0);
-
       const x = size(this.cv, W, H);
       x.globalCompositeOperation = 'copy'; x.globalAlpha = 1; x.drawImage(this.base, 0, 0);
       x.globalCompositeOperation = 'source-over'; x.globalAlpha = .62; x.drawImage(this.lit, 0, 0);
-      if (flash > 0) { x.globalAlpha = flash * .8; x.drawImage(this.orn, 0, 0); }      // 交代の瞬間は、窓全体に光が差す
-      x.globalCompositeOperation = 'lighter'; x.globalAlpha = .72; x.drawImage(this.floor, 0, floor, W, fh);
-      x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.drawImage(this.stone, 0, floor);      // 目地と石の肌で光を削る
+      if (flash > 0) { x.globalAlpha = flash * .8; for (const w of wins) { const r = glassOf(w).map(Math.round); x.drawImage(this.orn, ...r, ...r); } }      // 交代の瞬間は、窓全体に光が差す
       x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
       x.globalCompositeOperation = 'source-over'; x.globalAlpha = .62; x.drawImage(this.veil, 0, 0);      // 滲みで浮いた石を、黒く締め直す
       x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
       return true;
     }
-    build(W, H, wins, floor) {                     // 動かないものは、寸法が変わったときだけ描く
+    build(W, H, wins) {                     // 動かないものは、寸法が変わったときだけ描く
       const [o, g, b, q] = [this.orn, this.glass, this.base, this.holes].map(c => { const x = size(c, W, H); x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.clearRect(0, 0, W, H); x.fillStyle = x.strokeStyle = '#fff'; return x; });
       b.fillStyle = '#000000'; b.fillRect(0, 0, W, H);
+      const st = wall(W, H, wins); o.drawImage(st, 0, 0);
+      // 何も描かれていなくても、高窓の光だけで壁と柱の気配が分かるように、上から下へ弱まる光を焼き込む
+      const top = wins[0].y, cap = top + wins[0].head, foot = wins[0].y + wins[0].h, fall = b.createLinearGradient(0, top, 0, foot);
+      for (const [p, a] of [[0, .1], [(cap - top) / (foot - top), .34], [.6, .2], [1, .15]]) fall.addColorStop(p, `rgba(255,255,255,${a})`);
+      const keep = canvas(W, H), kx = keep.getContext('2d'); kx.drawImage(o.canvas, 0, 0); kx.globalCompositeOperation = 'destination-in'; kx.fillStyle = fall; kx.fillRect(0, 0, W, H);
+      const side = kx.createLinearGradient(0, 0, W, 0); side.addColorStop(0, 'rgba(0,0,0,.35)'); side.addColorStop(.12, '#000'); side.addColorStop(.88, '#000'); side.addColorStop(1, 'rgba(0,0,0,.35)'); kx.fillStyle = side; kx.fillRect(0, 0, W, H);
+      b.globalAlpha = .62; b.drawImage(keep, 0, 0); b.globalAlpha = 1;
       for (const w of wins) {
         const r = glassOf(w), [x, y, gw, gh] = r, p = pane(r), lw = Math.max(1, gw * .004);
         g.fill(p); g.globalCompositeOperation = 'destination-out'; shafts(g, r); g.globalCompositeOperation = 'source-over';
@@ -713,17 +738,8 @@ const Draw = (() => {
       for (const w of wins) { const v = q.createLinearGradient(0, w.y, 0, w.y + w.head); v.addColorStop(0, 'rgba(0,0,0,.05)'); v.addColorStop(1, 'rgba(0,0,0,.45)'); q.fillStyle = v; q.fillRect(w.x, w.y, w.w, w.head); grain(q, w.x, w.y, w.w, w.head, [[18, 8, .3, 21], [60, 30, .16, 22]]); }
       // 床：遠くほど細かい石畳。光を通す強さを、黒の濃さとして持つ
       const v = size(this.veil, W, Math.ceil(Math.max(...wins.map(w => w.y + w.head)))); v.globalCompositeOperation = 'source-over'; v.clearRect(0, 0, W, H); v.fillStyle = '#000';
-      v.shadowColor = '#000'; v.shadowBlur = wins[0].w * .05; for (const w of wins) v.fill(arch(w.x, w.y, w.w, w.head)); v.shadowBlur = 0; v.shadowColor = 'transparent';
+      v.shadowColor = '#000'; v.shadowBlur = wins[0].w * .012; for (const w of wins) v.fill(arch(w.x, w.y, w.w, w.head)); v.shadowBlur = 0; v.shadowColor = 'transparent';
       v.globalCompositeOperation = 'destination-out'; for (const w of wins) { tracery(v, w); rose(v, { ...roseOf(w), clock: { text: '', rays: Array(16).fill(1) } }); }
-      const fh = Math.ceil(H - floor), f = size(this.stone, W, Math.max(1, fh)); f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.clearRect(0, 0, W, fh);
-      const tmp = canvas(W, Math.max(1, fh)), tx = tmp.getContext('2d'); grain(tx, 0, 0, W, fh, [[300, 14, .34, 31], [900, 40, .22, 32], [40, 5, .5, 33]]);
-      tx.globalCompositeOperation = 'source-in'; tx.fillStyle = '#000'; tx.fillRect(0, 0, W, fh); f.globalAlpha = .95; f.drawImage(tmp, 0, 0); f.globalAlpha = 1;
-      f.strokeStyle = 'rgba(0,0,0,.75)'; const vx = W * .5, rows = 6, edge = i => fh * (i / rows) ** 1.7;
-      for (let i = 1; i < rows; i++) { f.lineWidth = Math.max(1, H * .0012 * (1 + i * .4)); f.beginPath(); f.moveTo(0, edge(i)); f.lineTo(W, edge(i)); f.stroke(); }
-      for (let i = 0, z = 77; i < rows; i++) for (let k = -14; k <= 14; k++) { const u = (k + (i % 2) * .5) * W * .1, at = (y, q = u) => vx + q * (.62 + .75 * y / fh), n = u + W * .1; z = z * 16807 % 2147483647;
-        f.fillStyle = `rgba(0,0,0,${z / 2147483647 * .42})`; f.beginPath(); f.moveTo(at(edge(i)), edge(i)); f.lineTo(at(edge(i), n), edge(i)); f.lineTo(at(edge(i + 1), n), edge(i + 1)); f.lineTo(at(edge(i + 1)), edge(i + 1)); f.fill();      // 石ごとの明るさの違い
-        f.lineWidth = Math.max(1, H * .0012 * (1 + i * .4)); f.beginPath(); f.moveTo(at(edge(i)), edge(i)); f.lineTo(at(edge(i + 1)), edge(i + 1)); f.stroke(); }
-      const fade = f.createLinearGradient(0, 0, 0, fh); fade.addColorStop(0, 'rgba(0,0,0,.9)'); fade.addColorStop(.12, 'rgba(0,0,0,.25)'); fade.addColorStop(.7, 'rgba(0,0,0,.1)'); fade.addColorStop(1, 'rgba(0,0,0,.75)'); f.fillStyle = fade; f.fillRect(0, 0, W, fh);
     }
   }
   return { Q, PREFIX, SEATS, clamp, num, DEF, cfg, penWidth, push, visible, strokes, box, inscribe, Board, Scene };
@@ -994,7 +1010,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = '2be98d94';
+const VER = '70772e2c';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
