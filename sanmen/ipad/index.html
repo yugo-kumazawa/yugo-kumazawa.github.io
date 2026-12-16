@@ -536,11 +536,14 @@ const Draw = (() => {
   async function loadArt(src) {
     const pic = async u => { const i = new Image(); i.src = u; await i.decode(); return i; }, o = {};
     for (const k in src) o[k] = await pic(src[k]);
-    for (const k of ['light', 'mask']) {           // 明るさを、重ねるときの濃さに置き換える
+    /* 壁とガラスは暗部が命なので、暗い側に階調を厚く割り当てて（平方根で）保存してある。ここで戻し、1段未満の差は粒に散らす */
+    const open = (k, f) => {
       const c = canvas(o[k].width, o[k].height), x = c.getContext('2d'); x.drawImage(o[k], 0, 0);
-      const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) { p[i + 3] = p[i]; p[i] = p[i + 1] = p[i + 2] = 255; }
+      const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) f(p, i);
       x.putImageData(d, 0, 0); o[k] = c;
-    }
+    };
+    let n = 1; open('base', (p, i) => { n = n * 48271 % 2147483647; p[i] = p[i + 1] = p[i + 2] = p[i] * p[i] / 255 + (n / 2147483647 - .5) * 1.4; });
+    for (const k of ['light', 'mask']) open(k, (p, i) => { p[i + 3] = p[i]; p[i] = p[i + 1] = p[i + 2] = 255; });      // 明るさを、重ねるときの濃さに置き換える
     art = o;
   }
   const BAY = 1.1025, TOP = -.16, MID = [.70, 1.52], FOOT = 1.677;
@@ -574,7 +577,7 @@ const Draw = (() => {
     for (const [v, list] of by) {
       c.save(); c.beginPath();
       if (list.length === 16) c.rect(x - g, y - g, g * 2, g * 2); else for (const i of list) { const a = (i / 16 - .25) * 2 * Math.PI, d = Math.PI / 16 + .004; c.moveTo(x, y); c.arc(x, y, g, a - d, a + d); c.closePath(); }
-      c.clip(); c.globalAlpha = v; c.globalCompositeOperation = 'lighter'; c.drawImage(im, x - g, y - g, g * 2, g * 2, x - g, y - g, g * 2, g * 2); c.restore();
+      c.clip(); c.globalAlpha = v * .78; c.globalCompositeOperation = 'lighter'; c.drawImage(im, x - g, y - g, g * 2, g * 2, x - g, y - g, g * 2, g * 2); c.restore();
     }
     if (!clock || !clock.text) return;
     c.globalAlpha = 1; c.fillStyle = '#fff'; c.font = `600 ${r * [.8, .8, .68, .5][Math.min(3, clock.text.length)]}px SanmenDigits, serif`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
@@ -613,6 +616,7 @@ const Draw = (() => {
     }
   }
 
+  const EV = .854;                                 // 全体の露出 -0.5段。描いた線の芯は白く飛んだ光源なので白のまま、まわりに回る光だけを落とす
   /* Macの投影。窓・時計・三人分の絵・それを囲む石壁を一枚にまとめる */
   class Scene {
     constructor(cv) { this.cv = cv; this.layers = []; this.mip = Array.from({ length: 7 }, () => canvas()); for (const k of ['E', 'lit', 'orn', 'base', 'glass', 'ros', 'mask', 'edge']) this[k] = canvas(); this.key = ''; }
@@ -645,9 +649,9 @@ const Draw = (() => {
       t.globalCompositeOperation = 'destination-in'; t.drawImage(this.orn, 0, 0);
       const x = size(this.cv, W, H);
       x.globalCompositeOperation = 'copy'; x.globalAlpha = 1; x.drawImage(this.base, 0, 0);
-      x.globalCompositeOperation = 'source-over'; x.globalAlpha = .7; x.drawImage(this.lit, 0, 0);
-      if (flash > 0) { x.globalAlpha = flash * .62; x.drawImage(this.orn, 0, 0); }      // 交代の瞬間は、窓全体に光が差す
-      x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7; x.drawImage(M[0], 0, 0, W, H);
+      x.globalCompositeOperation = 'source-over'; x.globalAlpha = .7 * EV; x.drawImage(this.lit, 0, 0);
+      if (flash > 0) { x.globalAlpha = flash * .62 * EV; x.drawImage(this.orn, 0, 0); }      // 交代の瞬間は、窓全体に光が差す
+      x.globalCompositeOperation = 'lighter'; x.globalAlpha = glow / 100 * .7 * EV; x.drawImage(M[0], 0, 0, W, H);
       x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1; x.drawImage(this.E, 0, 0);
       x.globalCompositeOperation = 'source-over'; x.drawImage(this.edge, 0, 0);      // 画面の端は、必ず #000000 に落とす
       return true;
@@ -934,7 +938,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = '97303832';
+const VER = 'bfacb8ec';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
