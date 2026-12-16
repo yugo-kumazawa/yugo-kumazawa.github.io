@@ -798,6 +798,8 @@ cv.addEventListener('wheel', e => {                // トラックパッド：�
 function drop(s) { const i = book.ops.indexOf(s); if (i < 0) return; book.ops.splice(i, 1); book.rev++; if (s.begun) send({ t: 'x', id: s.id }); }
 function settle() { commit(); for (const s of live.values()) s.done = true; live.clear(); flush(); }
 function undo() { settle(); if (!book.ops.length) return; book.ops.pop(); book.rev++; send({ t: 'u' }); save(); }
+/* 次のセットへ：絵・取り消しの履歴・見ている位置・選んだ道具を、すべて最初の状態に戻す */
+function fresh() { settle(); book.ops = []; book.rev++; reveal = false; tool = { w: 1, e: false }; tools(); home(); sync(); write(); }
 /* 全消去はMacからだけ。描く人の押し間違いで絵が消えないよう、iPadにはボタンを置かない */
 function clear() { settle(); if (!Draw.visible(book.ops).length) return; Draw.push(book.ops, { k: 'c' }); book.rev++; send({ t: 'c' }); save(); }
 
@@ -837,7 +839,7 @@ function dial() {
   c.on('data', m => {
     if (c !== conn || !m) return; heard = Date.now();
     if (m.t === 'cfg') apply(m.cfg);
-    else if (m.t === 'c') clear();
+    else if (m.t === 'c') { if (m.all) fresh(); else clear(); }
     else if (m.t === 'k') setClock(m);
     else if (m.t === 'out') { stop(); seat = ''; enter('この席は別のiPadが使っています'); }
   });

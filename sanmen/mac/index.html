@@ -186,6 +186,15 @@ html,body{height:100%}
 .checks{display:grid;grid-template-columns:auto auto;gap:6px 24px}
 .big{display:grid}.big output{font:var(--text-numeral);letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 #nth small{font:700 13px/1 var(--font-sans);margin-left:6px}
+.y-side .acts+.acts{margin-top:-8px}
+/* 確認：取り返しのつかない操作だけに出す。影もぼかしも使わず、墨の枠で前に立てる */
+#ask{border:1px solid var(--ink);background:var(--paper);color:var(--ink);padding:32px;width:min(440px,calc(100vw - 32px))}
+#ask::backdrop{background:rgba(255,255,255,.8)}
+#ask h2{font:var(--text-strong);margin:0}
+#ask p{margin:8px 0 0}#ask p:empty{display:none}
+#ask .row{display:flex;align-items:center;gap:28px;margin-top:32px}
+#ask .row .y-act{font:700 13px/1.6 var(--font-sans);color:var(--ink);background:none;border:0;padding:0;cursor:pointer}
+#ask .y-go{width:152px;margin-left:auto}
 .y-side .acts{display:flex;justify-content:space-between;margin-bottom:20px}
 .stack{display:grid;gap:12px}
 @media (max-width:860px){.y-stage{height:56vh}.y-band>.y-body{overflow:visible;gap:24px}.y-band>.y-side{margin-top:24px}:root{--margin:16px}}
@@ -251,10 +260,16 @@ html,body{height:100%}
       <label class="y-check" title="ゲーム開始の前と、止めている間は、iPadで描けなくします"><input type="checkbox" id="hold">開始まで描けない</label></div>
     </div>
 
-    <div class="y-side" id="side-turn" hidden><div class="acts"><button type="button" class="y-act" id="reset">最初から</button><button type="button" class="y-act" id="skip">次の人へ</button><button type="button" class="y-act" id="finish">終了</button></div><button type="button" class="y-go" id="run">ゲーム開始</button></div>
+    <div class="y-side" id="side-turn" hidden><div class="acts"><button type="button" class="y-act" id="reset">最初から</button><button type="button" class="y-act" id="skip">次の人へ</button><button type="button" class="y-act" id="finish">終了</button></div><div class="acts" id="again"><button type="button" class="y-act" id="fresh" title="3台の絵を消して、次のセットの準備をします（確認が出ます）">iPadをリセット</button></div><button type="button" class="y-go" id="run">ゲーム開始</button></div>
     <div class="y-side" id="side-cast"><div class="acts"><button type="button" class="y-act" id="png">画像で保存</button><button type="button" class="y-act" id="wipe" title="3台すべての絵を消します（二度押し）。各iPadの「戻す」で戻せます">すべて消す</button></div><button type="button" class="y-go" id="cast">投影窓を開く</button></div>
   </section>
 </div>
+<dialog id="ask" aria-labelledby="ask-t">
+  <h2 id="ask-t">3台の絵を消して、次のセットに進みますか</h2>
+  <p>消した絵は元に戻せません。</p>
+  <p id="ask-off"></p>
+  <div class="row"><button type="button" class="y-act" id="ask-no" autofocus>やめる</button><button type="button" class="y-act" id="ask-png">画像で保存</button><button type="button" class="y-go" id="ask-yes">リセットする</button></div>
+</dialog>
 <script>/* @ds-bundle: {"format":4,"namespace":"Yohaku","components":[]} */
 /* 余白 Yohaku — 動き（マイクロインタラクション）
    飾りの動きは足さない。操作の結果と、触れる前の手がかりだけを動かす。
@@ -2990,7 +3005,7 @@ function lens(b, [, , w, h]) {
   if (m.size > 60) m.clear(); if (!m.has(key)) m.set(key, Draw.inscribe(w, h, q));
   const f = m.get(key), k = f.w / v.w; return { k, x: f.x - v.x * k, y: f.y - v.y * k };
 }
-const draw = (scene, W, H) => { const C = cells(W, H); scene.draw(W, H, SEATS.map(s => { const rect = C.at(s); return { book: seats[s], rect, T: lens(seats[s], rect) }; }), SEATS.map(C.sun), { glow: S.glow, flash: flash(), word: 'Finish', say: saying() }); };
+const draw = (scene, W, H, still) => { const C = cells(W, H); scene.draw(W, H, SEATS.map(s => { const rect = C.at(s); return { book: seats[s], rect, T: lens(seats[s], rect) }; }), SEATS.map(C.sun), { glow: S.glow, flash: flash(), word: 'Finish', say: still ? 0 : saying() }); };
 
 /* ---- 交代の時計 ----
    3チーム同時に進む。持ち時間（draw）→ 入れ替わり（swap）→ 次の人の持ち時間…と繰り返し、
@@ -3021,7 +3036,7 @@ function beat() {
 const clockMsg = () => ({ t: 'k', nth: K.nth, on: K.on, phase: K.phase, left: Math.round(ended() ? Math.max(0, SAY - (performance.now() - K.hit)) : rest()), hold: S.hold });
 function ring() {                                 // iPadと操作画面へ知らせる
   for (const s of SEATS) { const c = seats[s].conn; if (c && c.open) c.send(clockMsg()); }
-  $('#run').textContent = K.on ? '止める' : ended() ? '最初から' : K.nth ? 'つづける' : 'ゲーム開始'; $('#reset').disabled = $('#skip').disabled = !K.nth; $('#finish').disabled = !K.nth || ended();
+  $('#run').textContent = K.on ? '止める' : ended() ? 'iPadをリセット' : K.nth ? 'つづける' : 'ゲーム開始'; $('#reset').disabled = $('#skip').disabled = !K.nth; $('#finish').disabled = !K.nth || ended(); $('#fresh').disabled = K.on; $('#again').hidden = ended();
 }
 function face() {                                 // 太陽に出す文字盤。持ち時間は光が右回りに消え、入れ替わりでまた満ちる
   if (!K.nth || ended()) return null;             // 終了後は、満ちた太陽に戻る
@@ -3090,7 +3105,7 @@ function recv(c, m) {
   b.heard = Date.now();
   const s = typeof m.id === 'string' ? b.ids.get(m.id) : null;
   switch (m.t) {
-    case 'i': c.send({ t: 'i' }); if (b.wipe) { b.wipe = false; c.send({ t: 'c' }); } break;
+    case 'i': c.send({ t: 'i' }); if (b.wipe) { c.send({ t: 'c', all: b.wipe === 'all' }); b.wipe = false; } break;
     case 'sync': b.ops = []; b.ids.clear(); b.rev++; b.live = false; break;
     case 'ok': b.live = true; break;
     case 'v': if ([m.x, m.y, m.w, m.h].every(fin) && m.w > 0 && m.h > 0) { Object.assign(b.go, { x: m.x, y: m.y, w: m.w, h: Draw.clamp(m.h, m.w / 8, m.w * 8) }); if (!b.live) Object.assign(b.see, b.go); } break;
@@ -3197,13 +3212,27 @@ $('#steps').onclick = e => e.target.value && go(e.target.value);
 $('#groups').onclick = e => { if (!e.target.value) return; target = e.target.value; $$('#groups button').forEach(b => b.setAttribute('aria-pressed', b.value === target)); fill(); sample(); };
 $('#renew').onclick = () => { S.room = newRoom(); keep(); for (const s of SEATS) { const b = seats[s]; b.conn = null; b.ops = []; b.ids.clear(); b.rev++; } listen(); qrs(); };
 $('#run').onclick = () => {
-  if (ended()) { $('#reset').onclick(); return; }
+  if (ended()) { ask(); return; }
   if (K.on) { K.left = rest(); K.on = false; } else { if (!K.nth) enterPhase('draw', performance.now()); else K.end = performance.now() + K.left; K.on = true; }
   ring();
 };
 $('#people').insertAdjacentHTML('beforeend', Array.from({ length: 30 }, (_, i) => `<option value="${i + 1}">${i + 1}人`).join(''));
 $('#people').onchange = e => { S.people = +e.target.value; keep(); };
 $('#hold').onchange = e => { S.hold = e.target.checked; keep(); ring(); };
+/* 次のセットへ：絵も取り消しの履歴も消し、時計を開始前に戻す。未接続のiPadは、つながったときに消す */
+function ask() {
+  const off = SEATS.filter(s => !online(s));
+  $('#ask-off').textContent = off.length ? `${off.join('・')}は未接続です。つながったときに消します。` : '';
+  $('#ask').showModal();
+}
+$('#fresh').onclick = ask;
+$('#ask-no').onclick = () => $('#ask').close();
+$('#ask-png').onclick = () => $('#png').onclick();
+$('#ask-yes').onclick = () => {
+  $('#ask').close();
+  for (const s of SEATS) { const b = seats[s]; if (online(s)) b.conn.send({ t: 'c', all: true }); else b.wipe = 'all'; b.ops = []; b.ids.clear(); b.rev++; b.live = false; b.to = 0; }
+  $('#reset').onclick();
+};
 $('#finish').onclick = () => { finish(); ring(); };
 $('#skip').onclick = () => { advance(performance.now()); ring(); };
 $('#reset').onclick = () => { Object.assign(K, { on: false, phase: 'draw', nth: 0, left: 0, hit: -1e9 }); ring(); };
@@ -3214,7 +3243,7 @@ $('#wipe').onclick = () => {
   if (!sure) { $('#wipe').textContent = '本当に消す'; sure = setTimeout(calm, 3000); return; }
   calm(); for (const s of SEATS) { const b = seats[s]; if (online(s)) b.conn.send({ t: 'c' }); else if (b.ops.length) { b.wipe = true; b.ops = []; b.ids.clear(); b.rev++; } } };
 $('#png').onclick = () => {
-  const c = document.createElement('canvas'); draw(new Draw.Scene(c), 3840, 3840 / outAspect);
+  const c = document.createElement('canvas'); draw(new Draw.Scene(c), 3840, 3840 / outAspect, true);
   c.toBlob(b => { const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0'); a.href = URL.createObjectURL(b);
     a.download = `sanmen_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); });
 };
