@@ -2901,20 +2901,35 @@ const Draw = (() => {
     art = o;
   }
   const BAY = 1.1025, TOP = -.16, MID = [.70, 1.52], FOOT = 1.677;
-  /* 一枚の画像から、窓ごとに切り出して並べる。窓の縦横比が変わっても模様は崩さず、ガラスの中ほどだけを伸ばす */
+  /* 菱形の段数を変えた画像をつくる。窓の高さが変わっても菱形を潰さないよう、一段分の高さ（DY）の倍数で抜き差しし、つなぎ目は溶け合わせる */
+  const DY = .968 / 7 * 1.42, cutOf = new WeakMap();
+  const rowsFor = need => { let k = 0, best = 9; for (let i = -3; i <= 3; i++) { const e = Math.abs(Math.log(need / (MID[1] - MID[0] + i * DY))) + (i ? .02 : 0); if (e < best) { best = e; k = i; } } return k; };
+  function recut(im, k) {
+    const u = im.width / (BAY * 3); if (!k || im.height < (MID[1] - TOP) * u) return im;
+    const was = cutOf.get(im); if (was && was.k === k) return was.cv;
+    const D = k * DY * u, N = (MID[1] - MID[0]) * u + D, c = (MID[0] - TOP) * u + N / 2, f = Math.min(.16 * u, N * .5), h = Math.round(im.height + D), cv = canvas(), o = size(cv, im.width, h);
+    o.globalCompositeOperation = 'lighter';
+    for (const [y, a, b] of [[0, 1, 0], [D, 0, 1]]) {
+      const t = canvas(), x = size(t, im.width, h), g = x.createLinearGradient(0, c - f / 2, 0, c + f / 2); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, `rgba(0,0,0,${b})`);
+      x.drawImage(im, 0, y); x.globalCompositeOperation = 'destination-in'; x.fillStyle = g; x.fillRect(0, 0, im.width, h); o.drawImage(t, 0, 0); t.width = t.height = 0;
+    }
+    cutOf.set(im, { k, cv }); return cv;
+  }
+  /* 一枚の画像から、窓ごとに切り出して並べる。端数の高さだけ、ガラスの中ほどをわずかに伸び縮みさせる */
   function lay(c, im, wins, W, H, dim = false, lone = false) {
-    const u = im.width / (BAY * 3), end = im.height / u + TOP, list = [...wins].sort((a, b) => a.x - b.x);
+    const w0 = wins[0], k = rowsFor(Math.max(.05, (w0.h - MID[0] * w0.head / .52) / w0.w - (FOOT - MID[1]))), src = im; im = recut(im, k);
+    const u = im.width / (BAY * 3), d1 = im === src ? 0 : k * DY, M1 = MID[1] + d1, foot1 = FOOT + d1, end = im.height / u + TOP, list = [...wins].sort((a, b) => a.x - b.x);
     c.imageSmoothingQuality = 'high';
     /* 窓がひとつのときは、両隣に灯の消えた窓を並べて、壁が続いているように見せる */
     if (list.length === 1 && !lone) {
       const w = list[0], d = BAY * w.w;
-      if (dim) for (let k = 1; w.x + w.w / 2 - (k - .5) * d > 0 && k < 9; k++) for (const s of [-k, k]) lay(c, im, [{ ...w, x: w.x + s * d }], W, H, false, true);
+      if (dim) for (let k = 1; w.x + w.w / 2 - (k - .5) * d > 0 && k < 9; k++) for (const s of [-k, k]) lay(c, src, [{ ...w, x: w.x + s * d }], W, H, false, true);
     }
     list.forEach((w, n) => {
       const bay = list.length === 1 ? 1 : n, sx = (bay + .5) * BAY * u, mid = w.x + w.w / 2, vy = w.head / .52, foot = w.y + w.h;
       const L = n ? (list[n - 1].x + list[n - 1].w + w.x) / 2 : 0, R = n < list.length - 1 ? (w.x + w.w + list[n + 1].x) / 2 : W, half = BAY / 2 * w.w;
       const l = Math.max(L, mid - half), r = Math.min(R, mid + half), a = sx + (l - mid) / w.w * u, b = sx + (r - mid) / w.w * u;
-      const rows = [[TOP, MID[0], w.y + TOP * vy, w.y + MID[0] * vy], [MID[0], MID[1], w.y + MID[0] * vy, foot - (FOOT - MID[1]) * w.w], [MID[1], end, foot - (FOOT - MID[1]) * w.w, foot + (end - FOOT) * w.w]];
+      const rows = [[TOP, MID[0], w.y + TOP * vy, w.y + MID[0] * vy], [MID[0], M1, w.y + MID[0] * vy, foot - (FOOT - MID[1]) * w.w], [M1, end, foot - (FOOT - MID[1]) * w.w, foot + (end - foot1) * w.w]];
       for (const [p, q, y0, y9] of rows) {
         const s0 = (p - TOP) * u, s9 = (q - TOP) * u, s1 = Math.min(im.height, s9); if (s0 >= im.height || y9 <= y0) continue;
         const y1 = y0 + (y9 - y0) * (s1 - s0) / (s9 - s0);
@@ -3054,9 +3069,9 @@ let step = 'join', target = 'all', outAspect = 16 / 9;
 const targets = () => target === 'all' ? SEATS : [target];
 
 /* ---- 三画面の統合 ---- */
-/* 外の余白は上下左右とも同じだけ広がる。下端を基準に、余白 → 窓と積み上げる。窓の中は、上が透かし彫りと時計、下が絵 */
+/* 画面の下を基準に積み上げる。下と左右の余白は固定で、「上の余白」は窓の頂から上だけを開く。窓の中は、上が透かし彫りと時計、下が絵 */
 function cells(W, H) {
-  const m = H * S.margin * .0027, g = W * (.012 + S.gap / 100 * .09), n = S.mode === 'side' ? 3 : 1, foot = H - m, top = Math.max(H * .02, m - H * .006);
+  const m = H * .054, g = W * (.012 + S.gap / 100 * .09), n = S.mode === 'side' ? 3 : 1, foot = H - m, top = H * Math.max(.02, S.margin * .0027 - .006);
   const cw = (W - m * 2 - g * (n - 1)) / n, ch = foot - top, hd = w => w * .52;
   let w = cw; const a = S.shape === 'fit' ? 0 : S.shape.split(':').reduce((x, y) => x / y);
   if (n === 1) w = Math.min(cw, ch * .7); if (a) w = Math.min(w, ch / (1 / a + .52));
@@ -3187,7 +3202,7 @@ function recv(c, m) {
     if (!SEATS.includes(m.s)) return;
     const b = seats[m.s], old = b.conn; c.seat = m.s; b.conn = c; b.heard = Date.now(); b.next = null;
     if (old && old !== c && old.open && old.peer !== c.peer) { old.send({ t: 'out' }); old.seat = null; setTimeout(() => old.close(), 500); }
-    c.send({ t: 'ver', v: 'a3e75f39' }); c.send({ t: 'cfg', cfg: guiOf(m.s) }); c.send(clockMsg()); people(); return;
+    c.send({ t: 'ver', v: '154e43cf' }); c.send({ t: 'cfg', cfg: guiOf(m.s) }); c.send(clockMsg()); people(); return;
   }
   const b = seats[c.seat]; if (!b || b.conn !== c) return;
   b.heard = Date.now();
@@ -3269,7 +3284,7 @@ function sample() {
 }
 addEventListener('resize', sample);
 
-const GAUGE = { size: ['道具の大きさ', 30], pen: ['ペンの太さ', 50], glow: ['光', 40], margin: ['外の余白', 20], gap: ['窓の間隔', 20], turn: ['持ち時間', 30, 5, 180, '秒'], swap: ['入れ替わり', 3, 0, 30, '秒'] };
+const GAUGE = { size: ['道具の大きさ', 30], pen: ['ペンの太さ', 50], glow: ['光', 40], margin: ['上の余白', 20], gap: ['窓の間隔', 20], turn: ['持ち時間', 30, 5, 180, '秒'], swap: ['入れ替わり', 3, 0, 30, '秒'] };
 for (const g of $$('[data-g]')) {
   const k = g.dataset.g, [name, def, lo = 0, hi = 100, unit = ''] = GAUGE[k];
   g.innerHTML = `<label for="g-${k}">${name}</label><span class="u">${unit}</span><input id="g-${k}" type="number" min="${lo}" max="${hi}" step="1" inputmode="numeric"><input type="range" min="${lo}" max="${hi}" step="1" aria-label="${name}"><span class="ends"><span>${lo}</span><span>${hi}</span></span>`;

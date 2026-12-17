@@ -550,20 +550,35 @@ const Draw = (() => {
     art = o;
   }
   const BAY = 1.1025, TOP = -.16, MID = [.70, 1.52], FOOT = 1.677;
-  /* 一枚の画像から、窓ごとに切り出して並べる。窓の縦横比が変わっても模様は崩さず、ガラスの中ほどだけを伸ばす */
+  /* 菱形の段数を変えた画像をつくる。窓の高さが変わっても菱形を潰さないよう、一段分の高さ（DY）の倍数で抜き差しし、つなぎ目は溶け合わせる */
+  const DY = .968 / 7 * 1.42, cutOf = new WeakMap();
+  const rowsFor = need => { let k = 0, best = 9; for (let i = -3; i <= 3; i++) { const e = Math.abs(Math.log(need / (MID[1] - MID[0] + i * DY))) + (i ? .02 : 0); if (e < best) { best = e; k = i; } } return k; };
+  function recut(im, k) {
+    const u = im.width / (BAY * 3); if (!k || im.height < (MID[1] - TOP) * u) return im;
+    const was = cutOf.get(im); if (was && was.k === k) return was.cv;
+    const D = k * DY * u, N = (MID[1] - MID[0]) * u + D, c = (MID[0] - TOP) * u + N / 2, f = Math.min(.16 * u, N * .5), h = Math.round(im.height + D), cv = canvas(), o = size(cv, im.width, h);
+    o.globalCompositeOperation = 'lighter';
+    for (const [y, a, b] of [[0, 1, 0], [D, 0, 1]]) {
+      const t = canvas(), x = size(t, im.width, h), g = x.createLinearGradient(0, c - f / 2, 0, c + f / 2); g.addColorStop(0, `rgba(0,0,0,${a})`); g.addColorStop(1, `rgba(0,0,0,${b})`);
+      x.drawImage(im, 0, y); x.globalCompositeOperation = 'destination-in'; x.fillStyle = g; x.fillRect(0, 0, im.width, h); o.drawImage(t, 0, 0); t.width = t.height = 0;
+    }
+    cutOf.set(im, { k, cv }); return cv;
+  }
+  /* 一枚の画像から、窓ごとに切り出して並べる。端数の高さだけ、ガラスの中ほどをわずかに伸び縮みさせる */
   function lay(c, im, wins, W, H, dim = false, lone = false) {
-    const u = im.width / (BAY * 3), end = im.height / u + TOP, list = [...wins].sort((a, b) => a.x - b.x);
+    const w0 = wins[0], k = rowsFor(Math.max(.05, (w0.h - MID[0] * w0.head / .52) / w0.w - (FOOT - MID[1]))), src = im; im = recut(im, k);
+    const u = im.width / (BAY * 3), d1 = im === src ? 0 : k * DY, M1 = MID[1] + d1, foot1 = FOOT + d1, end = im.height / u + TOP, list = [...wins].sort((a, b) => a.x - b.x);
     c.imageSmoothingQuality = 'high';
     /* 窓がひとつのときは、両隣に灯の消えた窓を並べて、壁が続いているように見せる */
     if (list.length === 1 && !lone) {
       const w = list[0], d = BAY * w.w;
-      if (dim) for (let k = 1; w.x + w.w / 2 - (k - .5) * d > 0 && k < 9; k++) for (const s of [-k, k]) lay(c, im, [{ ...w, x: w.x + s * d }], W, H, false, true);
+      if (dim) for (let k = 1; w.x + w.w / 2 - (k - .5) * d > 0 && k < 9; k++) for (const s of [-k, k]) lay(c, src, [{ ...w, x: w.x + s * d }], W, H, false, true);
     }
     list.forEach((w, n) => {
       const bay = list.length === 1 ? 1 : n, sx = (bay + .5) * BAY * u, mid = w.x + w.w / 2, vy = w.head / .52, foot = w.y + w.h;
       const L = n ? (list[n - 1].x + list[n - 1].w + w.x) / 2 : 0, R = n < list.length - 1 ? (w.x + w.w + list[n + 1].x) / 2 : W, half = BAY / 2 * w.w;
       const l = Math.max(L, mid - half), r = Math.min(R, mid + half), a = sx + (l - mid) / w.w * u, b = sx + (r - mid) / w.w * u;
-      const rows = [[TOP, MID[0], w.y + TOP * vy, w.y + MID[0] * vy], [MID[0], MID[1], w.y + MID[0] * vy, foot - (FOOT - MID[1]) * w.w], [MID[1], end, foot - (FOOT - MID[1]) * w.w, foot + (end - FOOT) * w.w]];
+      const rows = [[TOP, MID[0], w.y + TOP * vy, w.y + MID[0] * vy], [MID[0], M1, w.y + MID[0] * vy, foot - (FOOT - MID[1]) * w.w], [M1, end, foot - (FOOT - MID[1]) * w.w, foot + (end - foot1) * w.w]];
       for (const [p, q, y0, y9] of rows) {
         const s0 = (p - TOP) * u, s9 = (q - TOP) * u, s1 = Math.min(im.height, s9); if (s0 >= im.height || y9 <= y0) continue;
         const y1 = y0 + (y9 - y0) * (s1 - s0) / (s9 - s0);
@@ -947,7 +962,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = 'a3e75f39';
+const VER = '154e43cf';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
