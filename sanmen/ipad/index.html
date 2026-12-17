@@ -581,8 +581,9 @@ const Draw = (() => {
     list.forEach((w, n) => {
       const bay = list.length === 1 ? 1 : n, sx = (bay + .5) * BAY * u, mid = w.x + w.w / 2, vy = w.head / .52, foot = w.y + w.h;
       const L = n ? (list[n - 1].x + list[n - 1].w + w.x) / 2 : 0, R = n < list.length - 1 ? (w.x + w.w + list[n + 1].x) / 2 : W, half = BAY / 2 * w.w;
-      const l = Math.max(L, mid - half), r = Math.min(R, mid + half), a = sx + (l - mid) / w.w * u, b = sx + (r - mid) / w.w * u;
+      const l = Math.round(Math.max(L, mid - half)), r = Math.round(Math.min(R, mid + half)), a = sx + (l - mid) / w.w * u, b = sx + (r - mid) / w.w * u;
       const rows = [[TOP, MID[0], w.y + TOP * vy, w.y + MID[0] * vy], [MID[0], M1, w.y + MID[0] * vy, foot - (FOOT - MID[1]) * w.w], [M1, end, foot - (FOOT - MID[1]) * w.w, foot + (end - foot1) * w.w]];
+      for (const q of rows) { q[2] = Math.round(q[2]); q[3] = Math.round(q[3]); }      // 切り分けた境目を画素の境に揃える。端数だと、Safariで継ぎ目が細い線に見える
       for (const [p, q, y0, y9] of rows) {
         const s0 = (p - TOP) * u, s9 = (q - TOP) * u, s1 = Math.min(im.height, s9); if (s0 >= im.height || y9 <= y0) continue;
         const y1 = y0 + (y9 - y0) * (s1 - s0) / (s9 - s0);
@@ -729,6 +730,7 @@ function layout() {
   const l = cfg.pos === 'left' ? bar.offsetLeft + sx : 0, r = cfg.pos === 'right' ? bar.offsetLeft : W, b = row ? bar.offsetTop : H;
   rect = { x: l, y: 0, w: Math.max(50, r - l), h: Math.max(50, b) };
   if (!cam.s) home();
+  st.style.left = rect.x + 16 + 'px';
   Object.assign(pad.style, { left: rect.x + 'px', top: '0px', width: rect.w + 'px', height: rect.h + 'px' });
   paint();
 }
@@ -975,7 +977,7 @@ function sync() {                                 // つながるたびに全部
 function dial() {
   if (conn) { try { conn.close(); } catch {} }
   down(); dialAt = Date.now();
-  const c = conn = peer.connect(Draw.PREFIX + room, { reliable: true, serialization: 'json' });
+  const c = conn = peer.connect(Draw.PREFIX + room, { reliable: true, serialization: 'json', metadata: { s: seat } });
   c.on('open', () => { if (c !== conn) return; heard = Date.now(); c.send({ t: 'hi', s: seat }); sync(); status(); });
   c.on('data', m => {
     if (c !== conn || !m) return; heard = Date.now();
@@ -997,7 +999,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = 'f24c35a4';
+const VER = '8afbf849';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
@@ -1011,21 +1013,24 @@ function open() {
   p.on('error', () => { if (p === peer && !ready) dialAt = Math.min(dialAt, Date.now() - 6000); });
 }
 /* 2秒ごとに様子を見て、切れていればつなぎ直す。再接続の判断はここ一か所に集める */
-let watch = 0;
+let watch = 0, ticked = 0;
 function tick() {
+  const now = Date.now(); if (now - ticked > 3500) heard = Math.max(heard, now - 4000); ticked = now;       // iPad自身が固まっていた・裏にいた間は、切れたと数えない。戻ったら4秒だけ返事を待つ
   if (conn && conn.open) {
-    if (Date.now() - heard > 5500) { const c = conn; conn = null; down(); dialAt = 0; try { c.close(); } catch {} }
+    if (now - heard > 11500) { const c = conn; conn = null; down(); dialAt = 0; try { c.close(); } catch {} }
     else { conn.send({ t: 'i' }); if (peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch {} }
   } else if (!peer || peer.destroyed) open();
   else if (Date.now() - dialAt > 8000) { dialAt = Date.now(); if (peer.open) dial(); else if (peer.disconnected) peer.reconnect(); else open(); }
   status();
 }
-const status = () => { st.textContent = ready || !watch ? '' : '接続中'; };
+let since = 0;                                     // つながらないまま過ぎた時間。長引いたら、確かめることを伝える
+const status = () => { const n = performance.now(); if (ready || !watch) since = 0; else since ||= n; st.textContent = !since ? '' : n - since < 20000 ? '接続中' : '接続中　Macの画面が開いているか、同じWi-Fiかを確認してください'; };
 function start() {
   history.replaceState(null, '', `?r=${room}&s=${seat}`);
   $('#join').hidden = true; load(); try { apply(JSON.parse(store.get('draw:cfg'))); } catch { apply(); }
   open(); clearInterval(watch); watch = setInterval(tick, 2000); setTimeout(status, 1500); awake();
 }
+if (!PREVIEW && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('../sw.js').catch(() => {});      // 回線が切れていても、開き直せるようにする
 function stop() { clearInterval(watch); watch = 0; write(); if (peer) peer.destroy(); peer = conn = null; ready = false; status(); }
 
 /* ---- 入口 ---- */
