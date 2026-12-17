@@ -196,6 +196,9 @@ body{position:fixed;inset:0}
 #sec{position:absolute;right:calc(24px + env(safe-area-inset-right,0px));top:calc(16px + env(safe-area-inset-top,0px));margin:0;font:var(--text-numeral);font-variant-numeric:tabular-nums;pointer-events:none;z-index:1}
 #sec.far{right:auto;left:calc(24px + env(safe-area-inset-left,0px))}
 #sec.swap{inset:0;display:flex;align-items:center;justify-content:center;font:600 min(19vw,200px)/1 SanmenDigits,serif;letter-spacing:0}
+#sec.go::after{content:'';position:absolute;left:calc(50% - .6em);top:calc(50% + .62em);width:1.2em;height:.84em;background:currentColor;--a:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-42 -30 84 60'%3E%3Cpath d='M42 0Q23-9 8-29 13-13 12-4.5L-30-3.500-40-8.500-36 0-40 8.500-30 3.500 12 4.500Q13 13 8 29 23 9 42 0Z'/%3E%3C/svg%3E") center/contain no-repeat;-webkit-mask:var(--a);mask:var(--a);animation:go 1s infinite}
+@keyframes go{0%{opacity:0}10%,55%{opacity:1}65%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){#sec.go::after{animation:none}}
 /* QRを使わずに開いたときだけ出る入口 */
 #join{position:absolute;inset:0;background:var(--paper);padding:var(--margin);display:flex;flex-direction:column;justify-content:center;gap:40px}
 #join[hidden]{display:none}
@@ -542,8 +545,8 @@ const Draw = (() => {
       const d = x.getImageData(0, 0, c.width, c.height), p = d.data; for (let i = 0; i < p.length; i += 4) f(p, i);
       x.putImageData(d, 0, 0); o[k] = c;
     };
-    let n = 1; open('base', (p, i) => { n = n * 48271 % 2147483647; p[i] = p[i + 1] = p[i + 2] = p[i] * p[i] / 255 + (n / 2147483647 - .5) * 1.4; });
-    for (const k of ['light', 'mask']) open(k, (p, i) => { p[i + 3] = p[i]; p[i] = p[i + 1] = p[i + 2] = 255; });      // 明るさを、重ねるときの濃さに置き換える
+    let n = 1; open('base', (p, i) => { n = n * 48271 % 2147483647; const j = (n / 2147483647 - .5) * 1.4; for (let k = 0; k < 3; k++) p[i + k] = p[i + k] * p[i + k] / 255 + j; });
+    for (const k of ['light', 'mask']) open(k, (p, i) => { const a = Math.max(p[i], p[i + 1], p[i + 2]); for (let j = 0; j < 3; j++) p[i + j] = a > 5 ? p[i + j] / a * 255 : 255; p[i + 3] = a; });      // 明るさを、重ねるときの濃さに置き換える
     art = o;
   }
   const BAY = 1.1025, TOP = -.16, MID = [.70, 1.52], FOOT = 1.677;
@@ -578,6 +581,12 @@ const Draw = (() => {
       c.save(); c.beginPath();
       if (list.length === 16) c.rect(x - g, y - g, g * 2, g * 2); else for (const i of list) { const a = (i / 16 - .25) * 2 * Math.PI, d = Math.PI / 16 + .004; c.moveTo(x, y); c.arc(x, y, g, a - d, a + d); c.closePath(); }
       c.clip(); c.globalAlpha = v * .6; c.globalCompositeOperation = 'lighter'; c.drawImage(im, x - g, y - g, g * 2, g * 2, x - g, y - g, g * 2, g * 2); c.restore();
+    }
+    if (clock && clock.arrow > 0) {                 // 次の人へ。軸は筆の入りのように少し開き、矢尻は書体の縁の切れ込みに合わせて内へ反らせる
+      const s = r * 1.08; c.save(); c.translate(x - s * .01, y); c.globalAlpha = clock.arrow; c.fillStyle = '#fff'; c.beginPath();
+      c.moveTo(s * .42, 0); c.quadraticCurveTo(s * .23, -s * .09, s * .08, -s * .29); c.quadraticCurveTo(s * .13, -s * .13, s * .12, -s * .045);
+      c.lineTo(-s * .30, -s * .035); c.lineTo(-s * .40, -s * .085); c.lineTo(-s * .36, 0); c.lineTo(-s * .40, s * .085); c.lineTo(-s * .30, s * .035); c.lineTo(s * .12, s * .045);
+      c.quadraticCurveTo(s * .13, s * .13, s * .08, s * .29); c.quadraticCurveTo(s * .23, s * .09, s * .42, 0); c.fill(); c.restore();
     }
     if (!clock || !clock.text) return;
     c.globalAlpha = 1; c.fillStyle = '#fff'; c.font = `600 ${r * [.8, .8, .68, .5][Math.min(3, clock.text.length)]}px SanmenDigits, serif`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
@@ -624,7 +633,7 @@ const Draw = (() => {
     /* items: [{book, win, T}]  wins: 窓  faces: 窓ごとの時計 {e, clock} */
     draw(W, H, items, wins, faces, { glow, flash = 0, word = '', say = 0 }, now = performance.now()) {
       W = Math.max(8, Math.round(W)); H = Math.max(8, Math.round(H));
-      const shape = [W, H, ...wins.flatMap(w => Object.values(w))].map(v => v.toFixed(1)).join(), key = shape + [glow, flash.toFixed(2), word, say.toFixed(2)] + faces.map(s => s.clock ? s.clock.text + s.clock.rays : s.e.toFixed(2));
+      const shape = [W, H, ...wins.flatMap(w => Object.values(w))].map(v => v.toFixed(1)).join(), key = shape + [glow, flash.toFixed(2), word, say.toFixed(2)] + faces.map(s => s.clock ? s.clock.text + s.clock.arrow + s.clock.rays : s.e.toFixed(2));
       let dirty = key !== this.key; this.key = key;
       items.forEach((it, i) => { const L = this.layers[i] ||= new Layer(), g = it.rect = glassOf(it.win); if (L.sync(it.book, g[2], g[3], it.T, now)) dirty = true; });
       if (!dirty) return false;
@@ -791,7 +800,7 @@ function tickClock() {
   if (e.textContent !== t) e.textContent = t;
   const dim = locked() && (say || !ended()) ? '.25' : ''; if (pad.style.opacity !== dim) pad.style.opacity = dim;
   if (reveal && ready && !bye()) { reveal = false; fit(); }                          // 言葉が消えたら、つながった絵の全体を見せる
-  const cls = say ? 'swap' : cfg.pos === 'right' ? 'far' : ''; if (e.className !== cls) e.className = cls;
+  const cls = say ? say === 'Change' ? 'swap go' : 'swap' : cfg.pos === 'right' ? 'far' : ''; if (e.className !== cls) e.className = cls;
 }
 
 /* ---- 描く・動かす ----
@@ -938,7 +947,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = 'ea2dbccd';
+const VER = 'a3e75f39';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
