@@ -2741,7 +2741,7 @@ const Draw = (() => {
 
   const DEF = {
     glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
-    show: { width: true, eraser: true, undo: true, fit: true }
+    show: { width: true, eraser: true, undo: true, fit: true, dots: true }
   };
   function cfg(o) {
     o = o && typeof o === 'object' ? o : {};
@@ -3202,7 +3202,7 @@ function recv(c, m) {
     if (!SEATS.includes(m.s)) return;
     const b = seats[m.s], old = b.conn; c.seat = m.s; b.conn = c; b.heard = Date.now(); b.next = null;
     if (old && old !== c && old.open && old.peer !== c.peer) { old.send({ t: 'out' }); old.seat = null; setTimeout(() => old.close(), 500); }
-    c.send({ t: 'ver', v: '154e43cf' }); c.send({ t: 'cfg', cfg: guiOf(m.s) }); c.send(clockMsg()); people(); return;
+    c.send({ t: 'ver', v: 'f24c35a4' }); c.send({ t: 'cfg', cfg: guiOf(m.s) }); c.send(clockMsg()); people(); return;
   }
   const b = seats[c.seat]; if (!b || b.conn !== c) return;
   b.heard = Date.now();
@@ -3296,7 +3296,7 @@ for (const g of $$('[data-g]')) {
 }
 const setG = (k, v) => { const [n, r] = $(`[data-g=${k}]`).querySelectorAll('input'); if (document.activeElement !== n) n.value = v; r.value = v; };
 
-const CHECKS = [['width', '太さ'], ['undo', '戻す'], ['eraser', '消しゴム'], ['fit', '全体'], ['finger', '指でも描く']];
+const CHECKS = [['width', '太さ'], ['undo', '戻す'], ['eraser', '消しゴム'], ['fit', '全体'], ['dots', '目安の点'], ['finger', '指でも描く']];
 $('#checks').innerHTML = CHECKS.map(([k, t]) => `<label class="y-check"><input type="checkbox" id="c-${k}" value="${k}">${t}</label>`).join('');
 $('#checks').onchange = e => edit(c => { const k = e.target.value; if (k === 'finger') c.finger = e.target.checked; else c.show[k] = e.target.checked; });
 function edit(fn) { for (const s of targets()) { fn(S.gui[s]); S.gui[s] = Draw.cfg(S.gui[s]); } keep(); tell(); }

@@ -192,6 +192,9 @@ body{position:fixed;inset:0}
 #bar .y-icon{width:calc(18px * var(--k,1));height:calc(18px * var(--k,1))}
 #st{position:absolute;left:calc(16px + env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-weight:700;pointer-events:none;z-index:2}
 #st:empty{display:none}
+/* 倍率。つまんでいる間だけ出て、離すと消える */
+#zm{position:absolute;top:calc(20px + env(safe-area-inset-top,0px));margin:0;transform:translateX(-50%);font:700 24px/1 var(--font-sans);font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;transition:opacity .4s;z-index:1}
+#zm.on{opacity:1;transition-duration:.08s}
 /* 残り秒数。道具と反対の隅に置き、触れても下の紙に描ける */
 #sec{position:absolute;right:calc(24px + env(safe-area-inset-right,0px));top:calc(16px + env(safe-area-inset-top,0px));margin:0;font:var(--text-numeral);font-variant-numeric:tabular-nums;pointer-events:none;z-index:1}
 #sec.far{right:auto;left:calc(24px + env(safe-area-inset-left,0px))}
@@ -209,9 +212,10 @@ body{position:fixed;inset:0}
 </style>
 </head>
 <body>
-<div id="pad" aria-label="紙"><canvas id="gl"></canvas><canvas id="cv"></canvas></div>
+<div id="pad" aria-label="紙"><canvas id="gr"></canvas><canvas id="gl"></canvas><canvas id="cv"></canvas></div>
 <nav id="bar" class="left" aria-label="道具"></nav>
 <p id="st" role="status"></p>
+<p id="zm" aria-hidden="true"></p>
 <p id="sec" aria-live="off"></p>
 <form id="join" hidden>
   <label>合言葉<input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
@@ -390,7 +394,7 @@ const Draw = (() => {
 
   const DEF = {
     glow: 40, pos: 'left', size: 30, pen: 50, finger: true,
-    show: { width: true, eraser: true, undo: true, fit: true }
+    show: { width: true, eraser: true, undo: true, fit: true, dots: true }
   };
   function cfg(o) {
     o = o && typeof o === 'object' ? o : {};
@@ -763,10 +767,41 @@ function measure(now) {
 }
 let dens = 0;
 const paint = () => {
+  dots(); zoomText();
   if (!dens || !live.size && !pinch) dens = Math.min(devicePixelRatio || 1, [2, 2, 1.5, 1.25][pace.level]);     // 細かさは、描いている途中では変えない
   const d = board.d = dens, w = Math.round(rect.w * d), h = Math.round(rect.h * d), k = cam.s * d;
   board.draw(w, h, book, { k, x: w / 2 - cam.x * k, y: h / 2 - cam.y * k }, cfg.glow, live.size || pinch ? [30, 60, 80, 120][pace.level] : 16);
 };
+
+/* 大きさの目安。紙に刷られた点で、紙と一緒に拡大・移動する。線とは別の canvas なので、消しゴムで消えず、Macへも送られない。
+   点は4分の1ずつ細かくなり、混んでくる段から順に薄れる。点だけだと、どの倍率でも同じ景色に見えて迷うので、
+   紙の1/8ごとに実寸のある十字を刷る。寄れば大きく、引けば小さく見え、いまの倍率がわかる */
+let zmT = 0, zmS = 0;
+function zoomText() {
+  const e = $('#zm'), s = cam.s / ref(), now = performance.now();
+  if (pinch && Math.abs(s / zmS - 1) > .01 || now < zmT && s !== zmS) { zmS = s; zmT = now + 900; const t = Math.round(s * 100) + '%'; if (e.textContent !== t) e.textContent = t; e.style.left = rect.x + rect.w / 2 + 'px'; }
+  if (!pinch) zmS = s; e.classList.toggle('on', now < zmT);
+}
+const dotsC = $('#gr').getContext('2d'); let dotsKey = '';
+function dots() {
+  const d = Math.min(devicePixelRatio || 1, 2), W = Math.round(rect.w * d), H = Math.round(rect.h * d), on = cfg.show.dots && cam.s;
+  const key = on ? [cam.x, cam.y, cam.s, W, H].join() : 'なし'; if (key === dotsKey) return; dotsKey = key;
+  const c = dotsC, cv = c.canvas; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  c.clearRect(0, 0, W, H); if (!on) return;
+  c.fillStyle = '#fff';
+  for (let p = 8; p > 1e-4; p /= 4) {              // p：紙の上での間隔。8, 2, 1/2, 1/8, 1/32 …
+    const g = p * cam.s, a = Draw.clamp((g - 14) / 18, 0, 1); if (a <= 0) break;
+    const x0 = Math.floor((-rect.w / 2 / cam.s + cam.x) / p), x1 = Math.ceil((rect.w / 2 / cam.s + cam.x) / p), y0 = Math.floor((-rect.h / 2 / cam.s + cam.y) / p), y1 = Math.ceil((rect.h / 2 / cam.s + cam.y) / p);
+    const cross = p === .125, arm = cross ? g * .05 * d : 0, r = cross ? d / 2 : g > 60 ? d : d * .75;
+    c.globalAlpha = a * (cross ? .8 : .5); c.beginPath();
+    for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+      if (p < 8 && i % 4 === 0 && j % 4 === 0 && !cross) continue;      // 粗い段の点と重ねない
+      const x = Math.round(((i * p - cam.x) * cam.s + rect.w / 2) * d), y = Math.round(((j * p - cam.y) * cam.s + rect.h / 2) * d);
+      if (arm > d) { c.rect(x - arm, y - r, arm * 2, r * 2); c.rect(x - r, y - arm, r * 2, arm - r); c.rect(x - r, y + r, r * 2, arm - r); } else c.rect(x - r, y - r, r * 2, r * 2);
+    }
+    c.fill();
+  }
+}
 
 const WIDTHS = [['細い', .4], ['ふつう', 1], ['太い', 2.5], ['とても太い', 6]];
 function tools() {
@@ -962,7 +997,7 @@ function gift(m) {
   else if (m.k === 2) { const had = book.ops.length; book.ops = gifts.concat(book.ops); gifts = null; book.rev++; sync(); save(); if (!had) fit(); }
 }
 /* Macと版が違うときは、一度だけ自分で読み込み直して揃える。絵は控えから戻る */
-const VER = '154e43cf';
+const VER = 'f24c35a4';
 function renew(v) {
   if (v === VER || live.size) return;
   try { if (sessionStorage.getItem('draw:ver') === v) return; sessionStorage.setItem('draw:ver', v); } catch { return; }
